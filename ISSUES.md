@@ -1,6 +1,6 @@
 # Pending issues
 
-Open work and known problems in this repository. Remove an entry when it's fixed, and say in the commit which one it closes. Last updated 2026-11-21.
+Open work and known problems in this repository. Remove an entry when it's fixed, and say in the commit which one it closes. Last updated 2026-11-27.
 
 ## In progress
 
@@ -130,3 +130,27 @@ Registration gaps:
 
 - **Private npm and PyPI registries:** private OCI registries can be listed in `OCI_REGISTRIES` ([docs/declarative-cli.md](docs/declarative-cli.md)), but npm and PyPI packages are still checked only against npmjs.org and pypi.org, anonymously.
 - **UI form:** the Add MCP Server form can't register a remote (URL-only) server or environment variables; its YAML view can, since it applies a whole MCPServer document. The Add Agent dialog is a placeholder.
+
+## Runtimes
+
+### 14. Deploying agents: kagent 1.x adapter, error reporting and runtime choice
+
+Seen on 2026-11-27, deploying the Agent `helloagent:latest` from the UI as alice with runtime `kagent`: the registry created Deployment `helloagent-agent`, the adapter refused it, and the user was told nothing.
+
+- **No kagent 1.x agent deploys:** the kagent adapter refuses every Agent with "deploying agents to Kagent 1.x is not supported yet" (`pkg/runtimes/kagent/adapter.go`); since the 1.x rewrite it only discovers agents and deploys MCP servers as `RemoteMCPServer`. The adapter before that rewrite created a kagent 0.10 `BYO` agent through kagent's REST API (`POST /api/agents`). What a registry Agent becomes on kagent 1.x (`AgentTemplate`, `Harness`, `Agent` in `api.kagent.dev/v1alpha3`) isn't worked out, nor how such an agent would present an identity to agentgateway.
+- **Deploy failures aren't shown:** the deploy dialog (`ui/components/deploy-dialog.tsx`) reports success as soon as the API accepts the Deployment and closes after 1.5s. The adapter runs afterwards (apply is asynchronous), so its refusal only reaches the Deployment's status (`Ready=False`, reason `Failed`). The Deployed page shows a red dot but not the message.
+- **Stale status:** a Deployment whose workload is gone can stay `Ready=True`. `helloagent-kagent` (2026-11-15, kagent 0.10) still shows a green dot, although its kagent Agent was deleted with kagent 0.10 on 2026-11-18. The kagent adapter doesn't implement `DeploymentStatusObserver`, so when the controller skips an unchanged apply (`internal/registry/controller/reconciler.go`), `observe` changes nothing.
+- **Deployed page count:** the header says "6 resources running" while it lists 7 Deployments, one of them failed.
+- **Runtime is free text:** the deploy dialog asks for a runtime name in a text field. It should offer the registered Runtimes as a dropdown (the Runtimes page already lists them), limited to the runtimes whose adapter supports the target kind.
+- **One Deployment per agent name:** the dialog names the Deployment `<name>-<kind>` in namespace `default` (`deployServer` in `ui/lib/ui-shims.ts`), whatever the tag or runtime. Deploying again replaces it: on 2026-11-27 the failed kagent Deployment `helloagent-agent` was reconfigured to `kubernetes-workload` (audit `configured`). Two tags or two runtimes of one agent can't run side by side from the UI. Whether the controller removes the workload from the old runtime when the runtime changes hasn't been checked (the kagent one had none).
+- **No runtime settings in the dialog:** it sends only the runtime name and environment variables. The `kubernetes-workload` runtime's `runtimeConfig` (`command`, `args`, `replicas`, `runAsUser`) can only be set in YAML.
+
+### 15. Only a test agent uses its registry identity
+
+The `kubernetes-workload` runtime gives each agent pod the SPIFFE Workload API socket and the gateway settings (`SPIFFE_ENDPOINT_SOCKET`, `AGENTGATEWAY_URL`, `AGENTGATEWAY_SPIFFE_ID`, `AGENTGATEWAY_AUDIENCE`, `OPENBAO_AUDIENCE`, `AGENTGATEWAY_OPENBAO_SVID_HEADER`; `internal/registry/runtimes/kubernetes/translate.go`), and [docs/auth/agent-identity-assertion.md](docs/auth/agent-identity-assertion.md) and [docs/auth/mcp-gateway.md](docs/auth/mcp-gateway.md) say what an agent must do with them. Only one agent does it: the test agent below. No library for real agents exists, in this repository, tracefort-ext-services or control-plane-prod.
+
+- **Test agent:** `mcp-probe-agent` (tracefort-ext-services `testing/mcp-probe-agent`, branch `mcp-probe-agent`, not yet committed) gets its X.509-SVID and JWT-SVIDs from the Workload API, connects to the gateway over mTLS only if its certificate carries `AGENTGATEWAY_SPIFFE_ID`, and sends both JWT-SVIDs on every request. It probes the servers in `MCP_SERVERS` at start and every `RUN_INTERVAL`, since nothing can invoke an agent yet. On 2026-11-28 it was registered as Agent `mcp-probe:0.1.0` and deployed from the UI on `kubernetes-workload`: its identity was resolved by the registry's identity check, and OPA denied its `initialize` on both echo servers (bridge log `allow: false` with its SPIFFE ID; nothing reached the server). The allow path isn't tested yet: the deployed test rule names only `echo-probe`.
+- **Other registered agents** (checked 2026-11-27): `echo-probe` (image `spire-agent`) only runs `api watch` and makes no MCP calls. `helloagent` (`docker.io/tracefort/helloagent:0.1.0`) is a kagent BYO image: on `kubernetes-workload` it exits at start with `KAGENT_URL environment variable is not set` (kagent's ADK runtime also needs `KAGENT_NAME` and `KAGENT_NAMESPACE`, which this runtime doesn't set), and it doesn't use the identity settings.
+- **kagent agents:** `helm-agent` and `k8s-agent` reach their tools through `RemoteMCPServer`s that point straight at `kagent-tools` and `kagent-controller`, not through agentgateway.
+- **Identity not visible:** a Deployment's identity is kept only inside the registry: its prefix in `internal_meta.actorSubject`, its assigned and revoked records in `deployment_identity_events`. The API's Deployment status (`DeploymentStatus` in `pkg/api/v1alpha1/deployment.go`) carries conditions and the runtime's id, name, resource id and endpoint, no identity; no API handler reads the identity records; and the UI shows none. A user can't see which SPIFFE ID a deployed agent holds (for `mcp-probe` on 2026-11-28, `spiffe://tracefort.localhost/org/default/agent/mcp-probe/deployment/219fc626-…/`), nor when it was assigned or revoked.
+- **Consequence for tests:** until `mcp-probe-agent`, every MCP test through agentgateway used SVIDs minted with the SPIRE server's admin API (`spire-server x509 mint` / `jwt mint`) and sent from the host. They test agentgateway, the identity check, the ExtMCP bridge, OPA and OpenBao, not a deployed agent obtaining and using its own identity. The allow and deny paths still need running from `mcp-probe-agent`.
