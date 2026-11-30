@@ -1,6 +1,6 @@
 # Pending issues
 
-Open work and known problems in this repository. Remove an entry when it's fixed, and say in the commit which one it closes. Last updated 2026-11-27.
+Open work and known problems in this repository. Remove an entry when it's fixed, and say in the commit which one it closes. Last updated 2026-11-30.
 
 ## In progress
 
@@ -155,15 +155,23 @@ The `kubernetes-workload` runtime gives each agent pod the SPIFFE Workload API s
 - **Identity not visible:** a Deployment's identity is kept only inside the registry: its prefix in `internal_meta.actorSubject`, its assigned and revoked records in `deployment_identity_events`. The API's Deployment status (`DeploymentStatus` in `pkg/api/v1alpha1/deployment.go`) carries conditions and the runtime's id, name, resource id and endpoint, no identity; no API handler reads the identity records; and the UI shows none. A user can't see which SPIFFE ID a deployed agent holds (for `mcp-probe` on 2026-11-28, `spiffe://tracefort.localhost/org/default/agent/mcp-probe/deployment/219fc626-…/`), nor when it was assigned or revoked.
 - **Consequence for tests:** until `mcp-probe-agent`, every MCP test through agentgateway used SVIDs minted with the SPIRE server's admin API (`spire-server x509 mint` / `jwt mint`) and sent from the host. They test agentgateway, the identity check, the ExtMCP bridge, OPA and OpenBao, not a deployed agent obtaining and using its own identity. The allow and deny paths still need running from `mcp-probe-agent`.
 
-### 16. MCP sessions through agentgateway: session end and streams undecided, SVID header leaked, sessions not bound (MCP gap 12)
+### 16. MCP sessions through agentgateway: what remains (MCP gap 12)
 
-Checked on 2026-11-29 against MCP 2025-11-25 and 2026-07-28 and the Tracefort agentgateway fork (v1.7.0 merged with upstream main, `crates/agentgateway/src/mcp/`).
+Fixed on 2026-11-30 and verified on the k3s cluster through agentgateway with the probe agent, allowing and denying:
 
-- **Session end is not decided, and leaks the SVID header (seen on the cluster).** The agent's HTTP `DELETE` that ends its session goes `handle_delete` → `SessionManager::delete_session` → `send_fanout_deletion` → `Upstream::delete` → `send_delete` with no guardrail call, so OPA never decides it. `IncomingRequestContext::apply` copies every client header except `Content-Encoding`, `Content-Length` and `Mcp-Session-Id` onto the upstream `DELETE`. With `mcp-probe` and an mcp-echo that logs every request, the server received the `DELETE` with `x-openbao-svid` (the agent's JWT-SVID for OpenBao) and no credential; the agent got `202`, which agentgateway returns whatever happens upstream. MCP: "MCP servers **MUST NOT** accept or transit any other tokens" (2025-11-25 authorization), and every request must be authorized ("**MUST** verify all inbound requests", security best practices).
-- **Streams are not decided either (from the code).** The streamable `GET` that opens a stream (`handle_get` → `send_fanout_get`), the legacy `/sse` stream and the `DELETE` sent when it closes, and the cleanup `DELETE` after a stateless request run no guardrail and copy the client's headers upstream the same way.
-- **Sessions are not bound to the agent (from the code).** The session ID is the upstream session state, AES-GCM encrypted when a session key is set (the proxy has `SESSION_KEY`), with no owner and no expiry. `get_or_resume_session` checks only the backend and target conditions, so any authenticated agent that presents another's session ID gets that session; its messages are still decided with its own identity, but its `DELETE` and `GET` are not decided at all. MCP: servers "**SHOULD** bind session IDs to user-specific information … `<user_id>:<session_id>`" (2025-11-25), and "reject a handle presented by any other principal" (2026-07-28). Not yet tried on the cluster.
+- **The agent's SVID for OpenBao no longer reaches MCP servers.** The registry writes a second policy per server, `<name>-upstream`, that removes the header from every upstream request (commit 9267023). Before, the `DELETE` that ends a session and the `GET` that opens a stream carried it.
+- **OPA decides session end and streams.** The Tracefort agentgateway fork calls the request-phase guardrail for a client's `DELETE` and `GET` (also the legacy `/sse` `GET`) with the methods `rpc.session.delete` and `rpc.session.stream`. A denial answers `400`, forwards nothing and keeps the session; once allowed, the upstream request carries what the callout set (the server's credential), as other messages do (fork commit 0e694179).
+- **Sessions are bound to the agent that created them.** The fork records a digest of the identities it verified (JWT issuer and subject, client certificate's SPIFFE ID, API key, basic-auth user) when the session starts, in the encrypted session ID; another agent presenting the ID gets `404` for `POST` and `GET`, and its `DELETE` changes nothing (fork commit e8075303).
+
+These need the fork's proxy: control-plane-prod's `AGW_PROXY_IMAGE` must name an image built from fork `main` e8075303 or later. With the official proxy only the header removal holds.
+
+Still open:
+
+- **Unencrypted session IDs aren't bound.** Without a session key (`SESSION_KEY` unset or `disabled`), a session resumed from its ID on another replica isn't bound, since any client could rewrite a base64 ID; only in-memory sessions are. The proxy logs a warning. Sessions of unauthenticated clients are never bound.
+- **The gateway's own requests are not decided.** Its `DELETE` after a stateless request, the `DELETE` when a legacy SSE stream closes and its own upstream stream after a legacy `initialize` go upstream without a PDP decision and without the server's credential (the header removal still applies).
 - **Idle sessions:** the idle reaper drops sessions from memory without closing their upstream sessions.
-- **What already applies to these requests:** backend policies (`backendAuth`, `transformation`) run on every upstream request, `DELETE` and `GET` included (`apply_backend_policies` in `proxy/httpproxy.rs`; only guardrails are skipped there).
+- **No expiry:** session IDs carry no expiry; MCP's security best practices suggest rotating or expiring them.
+- **Method names:** `rpc.session.delete` and `rpc.session.stream` are the fork's names (the ExtMCP protocol has no field for the HTTP method; JSON-RPC 2.0 reserves `rpc.`-prefixed names, so no MCP method can take them). Policies decide them as actions on the MCP server.
 - **2026-07-28** has no sessions, no `GET` stream and no `DELETE`; a server that supports only it **SHOULD** answer `GET` and `DELETE` with `405`. A server that also serves 2025-11-25 clients keeps the 2025 behaviour.
 
 ### 17. The identity check reports the agent version the identity was assigned for

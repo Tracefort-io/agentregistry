@@ -177,14 +177,24 @@ SVIDs for the agent pod's SPIFFE ID:
   only through the response phase of its guardrails: the server receives the
   request, without a credential, before the PDP decides, and a denied
   response is withheld.
-- **Session end and streams are not decided by the PDP.** agentgateway
-  calls no guardrail for the HTTP `DELETE` that ends a session or the `GET`
-  that opens a stream; it forwards them upstream with the agent's headers
-  and no credential. The `…-upstream` policy removes the SVID for OpenBao
-  from them (before it, the server received it: seen on 2026-11-29, ISSUES.md
-  item 16). Any other route on the listener for agents must remove the
-  header itself (see above).
-- **Sessions are not bound to the agent.** agentgateway keeps no identity
-  with an MCP session; any agent that presents a session ID can use it.
-  Messages are still decided with the presenting agent's own identity, but
-  `DELETE` and `GET` are not decided at all (ISSUES.md item 16).
+- **Session end and streams are decided only by the Tracefort fork.** With
+  a proxy built from the Tracefort agentgateway fork (`main` e8075303 or
+  later, set as control-plane-prod's `AGW_PROXY_IMAGE`), the callout decides
+  the HTTP `DELETE` that ends a session and the `GET` that opens a stream as
+  the methods `rpc.session.delete` and `rpc.session.stream` (action = that
+  name, resource = the MCP server); a denial answers `400`, forwards nothing
+  and keeps the session, and an allowed one goes upstream with the server's
+  credential. The official proxy forwards them undecided, with the agent's
+  headers and no credential. Either way the `…-upstream` policy removes the
+  SVID for OpenBao from them. The gateway's own requests (its `DELETE` after
+  a stateless request or when a legacy SSE stream closes) are never decided.
+  Any other route on the listener for agents must remove the header itself
+  (see above).
+- **Sessions are bound only by the fork, and across replicas only with an
+  encrypted session ID.** The fork binds a session to the identities it
+  verified when the session started (the JWT's issuer and subject, the
+  client certificate's SPIFFE ID); another agent that presents the ID gets
+  `404`, and its `DELETE` changes nothing. Without a session key, a session
+  resumed on another replica is not bound. The official proxy binds no
+  session: any agent that presents a session ID can use it (ISSUES.md item
+  16).
