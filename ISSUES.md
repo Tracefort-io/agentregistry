@@ -165,3 +165,9 @@ Checked on 2026-11-29 against MCP 2025-11-25 and 2026-07-28 and the Tracefort ag
 - **Idle sessions:** the idle reaper drops sessions from memory without closing their upstream sessions.
 - **What already applies to these requests:** backend policies (`backendAuth`, `transformation`) run on every upstream request, `DELETE` and `GET` included (`apply_backend_policies` in `proxy/httpproxy.rs`; only guardrails are skipped there).
 - **2026-07-28** has no sessions, no `GET` stream and no `DELETE`; a server that supports only it **SHOULD** answer `GET` and `DELETE` with `405`. A server that also serves 2025-11-25 clients keeps the 2025 behaviour.
+
+### 17. The identity check reports the agent version the identity was assigned for
+
+A Deployment moved to a new tag of the same Agent keeps its identity (only deleting it or moving it to another agent revokes it, [docs/auth/agent-identity-assertion.md](docs/auth/agent-identity-assertion.md)). But the identity check takes the agent's tag from the identity's `assigned` record (`AgentTag: assigned.AgentTag` in `internal/registry/workloadidentity/resolver.go`), not from the Deployment's current target, so it keeps reporting the tag the identity was first assigned for.
+
+Seen on 2026-11-30: Deployment `default/mcp-probe-agent` was moved from Agent `mcp-probe` 0.1.0 to 0.1.1 from the UI (audit `configured`; the pod runs image `tracefort.local/mcp-probe-agent:0.1.1`; no `revoked` record, prefix unchanged). Every request from the new pod was resolved to `default/mcp-probe:0.1.0`: in `x-agentregistry-agent` at the MCP server, in the PDP's `context.agent` (bridge log) and so in OPA's decisions, and in the identity check's trace attribute. A policy that depends on the agent's version decides on the wrong one, and the audit trail names a version that isn't running.
