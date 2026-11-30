@@ -85,7 +85,7 @@ func TestBuildObjects(t *testing.T) {
 		Header: "Authorization", Scheme: "Bearer",
 	})
 	require.NoError(t, err)
-	require.Len(t, objects, 3)
+	require.Len(t, objects, 4)
 	backend, route, policy := objects[0], objects[1], objects[2]
 	name := ObjectName("team", "CRM Tools", "1.0.0")
 	assert.Regexp(t, `^mcp-crm-tools-[0-9a-f]{12}$`, name)
@@ -134,6 +134,46 @@ func TestBuildObjects(t *testing.T) {
 		"credential_scheme":     `"Bearer"`,
 		"openbao_svid_header":   `"x-openbao-svid"`,
 	}, remote["metadata"])
+}
+
+func TestBuildUpstreamPolicy(t *testing.T) {
+	tests := []struct {
+		name string
+		cred *Credential
+	}{
+		{"with a credential", &Credential{
+			Type: v1alpha1.MCPCredentialTypeStatic, Org: "org-team", Role: "r", Path: "p", Key: "k", Header: "Authorization",
+		}},
+		{"without a credential", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			objects, err := Build(testConfig(), server("team", "crm", "1.0.0", "https://crm.example/mcp", "streamable-http"), tt.cred)
+			require.NoError(t, err)
+			require.Len(t, objects, 4)
+			name := ObjectName("team", "crm", "1.0.0")
+			targets, _, _ := unstructured.NestedSlice(objects[0].Object, "spec", "mcp", "targets")
+			section := targets[0].(map[string]any)["name"]
+
+			upstream := objects[3]
+			assert.Equal(t, PolicyGVK, upstream.GroupVersionKind())
+			assert.Equal(t, "gw", upstream.GetNamespace())
+			assert.Equal(t, name+"-upstream", upstream.GetName(), "its own name, so it doesn't replace the route's policy")
+			assert.Equal(t, "agentregistry", upstream.GetLabels()[managedByLabel])
+			assert.Equal(t, "mcp-gateway", upstream.GetLabels()[componentLabel])
+			assert.Equal(t, "team/crm:1.0.0", upstream.GetAnnotations()[sourceAnnotation])
+			assert.Equal(t, map[string]any{
+				"targetRefs": []any{map[string]any{
+					"group": "agentgateway.dev", "kind": "AgentgatewayBackend", "name": name, "sectionName": section,
+				}},
+				"backend": map[string]any{"transformation": map[string]any{"request": map[string]any{
+					"remove": []any{"x-openbao-svid"},
+				}}},
+			}, upstream.Object["spec"], "the backend's target removes the SVID header from every upstream request, and nothing else")
+			_, hasMCP, _ := unstructured.NestedMap(upstream.Object, "spec", "backend", "mcp")
+			assert.False(t, hasMCP, "backend.mcp may not target a backend's section")
+		})
+	}
 }
 
 func TestBuildWithoutCredential(t *testing.T) {

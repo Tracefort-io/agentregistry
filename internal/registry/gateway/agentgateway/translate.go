@@ -41,9 +41,10 @@ const (
 var Selector = managedByLabel + "=" + managedByValue + "," + componentLabel + "=" + componentValue
 
 // Keys of the guardrail callout's metadata. claims and resource_id identify
-// the caller and the server; openbao_svid_header names the header the
-// callout removes from every upstream request, so no server ever receives an
-// agent's SVID for OpenBao. The credential_* keys are set only for a server
+// the caller and the server; openbao_svid_header names the header carrying the
+// agent's SVID for OpenBao, which the callout reads and removes from the
+// upstream request of a message it allows (the upstream policy removes it from
+// every other upstream request). The credential_* keys are set only for a server
 // with spec.credential; credential_key only for a Static one, the OAuth keys
 // only for an OAuthClientCredentials one.
 const (
@@ -66,6 +67,14 @@ const (
 	metaCredentialScope           = "credential_scope"
 	metaCredentialResource        = "credential_resource"
 )
+
+// targetName names the one MCP target of a backend, the section the upstream
+// policy targets.
+const targetName = "upstream"
+
+// upstreamPolicySuffix names the policy on the backend's target, next to the
+// route's policy of the same base name.
+const upstreamPolicySuffix = "-upstream"
 
 var errUnsupportedRemote = errors.New("unsupported remote")
 
@@ -97,8 +106,9 @@ type OAuthClient struct {
 
 var invalidNameChars = regexp.MustCompile(`[^a-z0-9]+`)
 
-// ObjectName names the three objects of one MCPServer version: readable, and
-// unique for (namespace, name, tag) whatever the names hold.
+// ObjectName names the objects of one MCPServer version (the upstream policy
+// adds a suffix): readable, and unique for (namespace, name, tag) whatever the
+// names hold.
 func ObjectName(namespace, name, tag string) string {
 	readable := strings.Trim(invalidNameChars.ReplaceAllString(strings.ToLower(name), "-"), "-")
 	if len(readable) > 30 {
@@ -121,7 +131,7 @@ func ResourceID(namespace, name, tag string) string {
 	return namespace + "/" + name + "@" + tag
 }
 
-// Build returns the backend, route and policy for one MCPServer version
+// Build returns the backend, route and policies for one MCPServer version
 // with spec.remote; cred is nil for a server without a credential.
 func Build(cfg Config, server *v1alpha1.MCPServer, cred *Credential) ([]*unstructured.Unstructured, error) {
 	if server.Spec.Remote == nil {
@@ -210,7 +220,25 @@ func Build(cfg Config, server *v1alpha1.MCPServer, cred *Credential) ([]*unstruc
 			}}}},
 		},
 	}
-	return []*unstructured.Unstructured{backend, route, policy}, nil
+
+	// The agent's SVID for OpenBao is for the callout only. agentgateway copies
+	// the agent's headers onto every upstream request and calls no guardrail
+	// for some of them (the DELETE that ends a session, the GET that opens a
+	// stream, its own cleanup), so the target's policy removes the header from
+	// every upstream request. Backend policies run when the upstream request is
+	// sent, after the callout has read the header.
+	upstream := newObject(PolicyGVK, cfg.Namespace, objectName+upstreamPolicySuffix, source)
+	upstream.Object["spec"] = map[string]any{
+		"targetRefs": []any{map[string]any{
+			"group": BackendGVK.Group, "kind": BackendGVK.Kind, "name": objectName, "sectionName": targetName,
+		}},
+		"backend": map[string]any{
+			"transformation": map[string]any{"request": map[string]any{
+				"remove": []any{strings.ToLower(cfg.OpenBaoSVIDHeader)},
+			}},
+		},
+	}
+	return []*unstructured.Unstructured{backend, route, policy, upstream}, nil
 }
 
 // mcpTarget translates spec.remote into a static MCP target.
@@ -256,7 +284,7 @@ func mcpTarget(remote *v1alpha1.MCPRemote) (map[string]any, error) {
 		}
 		static["policies"] = map[string]any{"tls": tls}
 	}
-	return map[string]any{"name": "upstream", "static": static}, nil
+	return map[string]any{"name": targetName, "static": static}, nil
 }
 
 // CanonicalResource is the canonical URI of an MCP server at rawURL, the

@@ -23,6 +23,7 @@ In the gateway's namespace, for MCPServer `<namespace>/<name>` tag `<tag>`
 | AgentgatewayBackend | One static MCP target from `spec.remote.url` (`streamable-http` or `sse`; TLS when the URL is https). `spec.remote.headers` is refused: use `spec.credential`. |
 | HTTPRoute | `/mcp/<namespace>/<name>/<tag>` on the Gateway's listener for agents. |
 | AgentgatewayPolicy | The guardrail callout for every MCP message (`tools/list` also on the response, to filter it), failing closed. The callout receives only the resolved identity headers and the agent's SVID for OpenBao. No authentication of its own: the listener's identity policy already did it, and a route policy cannot replace that. |
+| AgentgatewayPolicy `…-upstream` | On the backend's MCP target (`sectionName: upstream`): removes the agent's SVID for OpenBao from every upstream request, including those agentgateway sends without calling the guardrail (the `DELETE` that ends a session, the `GET` that opens a stream, its own cleanup). Backend policies run when the upstream request is sent, after the callout has read the header. |
 
 A deleted tag loses its objects; objects the registry no longer wants are
 removed. The registry syncs on every repair pass of the elected replica
@@ -70,7 +71,7 @@ with a credential also sends:
 
 | Header | JWT-SVID audience | Who reads it |
 |---|---|---|
-| `AGENTGATEWAY_OPENBAO_SVID_HEADER` (default `x-openbao-svid`) | `OPENBAO_AUDIENCE` (default `openbao`) | Only the guardrail callout. It removes the header from the upstream request of a message it allows; nothing removes it from upstream requests the callout never sees (see Known limits). |
+| `AGENTGATEWAY_OPENBAO_SVID_HEADER` (default `x-openbao-svid`) | `OPENBAO_AUDIENCE` (default `openbao`) | Only the guardrail callout. It removes the header from the upstream request of a message it allows, and the `…-upstream` policy removes it from every upstream request, so no server can log in to OpenBao as the agent. |
 
 The KubernetesWorkload runtime sets these environment variables on agent pods
 (Runtime `spec.config.gateway.openBaoAudience`, `openBaoSVIDHeader`); they
@@ -176,15 +177,13 @@ SVIDs for the agent pod's SPIFFE ID:
   only through the response phase of its guardrails: the server receives the
   request, without a credential, before the PDP decides, and a denied
   response is withheld.
-- **The SVID header reaches servers on requests the callout never sees.**
-  The callout removes `x-openbao-svid` only from the upstream request of a
-  message it allows. agentgateway calls no guardrail for the HTTP `DELETE`
-  that ends a session or the `GET` that opens a stream, and copies the
-  agent's headers onto the upstream requests it sends for them. Seen on
-  2026-11-29 for `DELETE`: the server received the agent's SVID for OpenBao,
-  no credential, and no PDP decision was made (ISSUES.md item 16). Any other
-  route on the listener for agents must also remove the header itself (see
-  above).
+- **Session end and streams are not decided by the PDP.** agentgateway
+  calls no guardrail for the HTTP `DELETE` that ends a session or the `GET`
+  that opens a stream; it forwards them upstream with the agent's headers
+  and no credential. The `…-upstream` policy removes the SVID for OpenBao
+  from them (before it, the server received it: seen on 2026-11-29, ISSUES.md
+  item 16). Any other route on the listener for agents must remove the
+  header itself (see above).
 - **Sessions are not bound to the agent.** agentgateway keeps no identity
   with an MCP session; any agent that presents a session ID can use it.
   Messages are still decided with the presenting agent's own identity, but

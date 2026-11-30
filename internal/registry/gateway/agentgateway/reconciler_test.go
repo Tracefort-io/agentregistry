@@ -82,7 +82,8 @@ func TestSyncCreatesUpdatesAndRemoves(t *testing.T) {
 	for _, gvk := range Kinds {
 		assert.Contains(t, client.objects[gvk.Kind], name)
 	}
-	assert.Equal(t, 3, client.applies, "a server without spec.remote gets nothing")
+	assert.Contains(t, client.objects[PolicyGVK.Kind], name+"-upstream")
+	assert.Equal(t, 4, client.applies, "a server without spec.remote gets nothing")
 	remote, _, _ := unstructured.NestedSlice(client.objects[PolicyGVK.Kind][name].Object, "spec", "backend", "mcp", "guardrails", "processors")
 	metadata := remote[0].(map[string]any)["remote"].(map[string]any)["metadata"].(map[string]any)
 	assert.Equal(t, fmt.Sprintf("%q", credentialgrants.GrantName("team", "crm", "crm-key")), metadata["credential_role"],
@@ -90,17 +91,20 @@ func TestSyncCreatesUpdatesAndRemoves(t *testing.T) {
 	assert.Equal(t, `"org-team"`, metadata["credential_org"])
 
 	require.NoError(t, r.Sync(ctx))
-	assert.Equal(t, 3, client.applies, "unchanged objects are not rewritten")
+	assert.Equal(t, 4, client.applies, "unchanged objects are not rewritten")
 
 	crm.Spec.Remote.URL = "https://crm.example/v2/mcp"
 	require.NoError(t, r.Sync(ctx))
-	assert.Equal(t, 4, client.applies, "a changed URL rewrites the backend only")
+	assert.Equal(t, 5, client.applies, "a changed URL rewrites the backend only")
 	assert.Equal(t, "/v2/mcp", static(t, client.objects[BackendGVK.Kind][name])["path"])
 
 	servers = nil // the tag was deleted
 	require.NoError(t, r.Sync(ctx))
-	assert.Equal(t, []string{"AgentgatewayPolicy/" + name, "HTTPRoute/" + name, "AgentgatewayBackend/" + name}, client.deletes,
-		"policy and route go before the backend")
+	require.Len(t, client.deletes, 4)
+	assert.ElementsMatch(t, []string{"AgentgatewayPolicy/" + name, "AgentgatewayPolicy/" + name + "-upstream"}, client.deletes[:2],
+		"both policies go first")
+	assert.Equal(t, []string{"HTTPRoute/" + name, "AgentgatewayBackend/" + name}, client.deletes[2:],
+		"then the route, then the backend")
 }
 
 func TestSyncOAuthCredential(t *testing.T) {
