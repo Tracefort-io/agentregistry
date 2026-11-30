@@ -70,7 +70,7 @@ with a credential also sends:
 
 | Header | JWT-SVID audience | Who reads it |
 |---|---|---|
-| `AGENTGATEWAY_OPENBAO_SVID_HEADER` (default `x-openbao-svid`) | `OPENBAO_AUDIENCE` (default `openbao`) | Only the guardrail callout, which removes it from every upstream request, for every server, so no server can log in to OpenBao as the agent. |
+| `AGENTGATEWAY_OPENBAO_SVID_HEADER` (default `x-openbao-svid`) | `OPENBAO_AUDIENCE` (default `openbao`) | Only the guardrail callout. It removes the header from the upstream request of a message it allows; nothing removes it from upstream requests the callout never sees (see Known limits). |
 
 The KubernetesWorkload runtime sets these environment variables on agent pods
 (Runtime `spec.config.gateway.openBaoAudience`, `openBaoSVIDHeader`); they
@@ -176,6 +176,16 @@ SVIDs for the agent pod's SPIFFE ID:
   only through the response phase of its guardrails: the server receives the
   request, without a credential, before the PDP decides, and a denied
   response is withheld.
-- **The SVID header on other routes.** Only the guardrail callout removes
-  `x-openbao-svid`; any other route on the listener for agents must remove it
-  itself (see above).
+- **The SVID header reaches servers on requests the callout never sees.**
+  The callout removes `x-openbao-svid` only from the upstream request of a
+  message it allows. agentgateway calls no guardrail for the HTTP `DELETE`
+  that ends a session or the `GET` that opens a stream, and copies the
+  agent's headers onto the upstream requests it sends for them. Seen on
+  2026-11-29 for `DELETE`: the server received the agent's SVID for OpenBao,
+  no credential, and no PDP decision was made (ISSUES.md item 16). Any other
+  route on the listener for agents must also remove the header itself (see
+  above).
+- **Sessions are not bound to the agent.** agentgateway keeps no identity
+  with an MCP session; any agent that presents a session ID can use it.
+  Messages are still decided with the presenting agent's own identity, but
+  `DELETE` and `GET` are not decided at all (ISSUES.md item 16).
