@@ -26,6 +26,30 @@ type workloadClient interface {
 	remove(ctx context.Context, namespace, name string) error
 	getDeployment(ctx context.Context, namespace, name string) (*appsv1.Deployment, error)
 	logs(ctx context.Context, namespace, name string, in types.LogsInput, out chan<- types.LogLine) error
+	agentRefOf(ctx context.Context, namespace, deploymentUID, podUID string) (ref string, found bool, err error)
+}
+
+// InstanceLookup returns the Agent reference (AgentRef) recorded on a pod of
+// a registry Deployment: found is false when no pod of the Deployment has the
+// UID, ref is empty when the pod carries no reference (created before the
+// runtime recorded one).
+type InstanceLookup func(ctx context.Context, namespace, deploymentUID, podUID string) (ref string, found bool, err error)
+
+// NewInstanceLookup reads pods with the registry's in-cluster ServiceAccount,
+// which the org's RoleBinding of the workload-runtime ClusterRole lets list
+// pods in the org's namespace.
+func NewInstanceLookup() InstanceLookup {
+	return newInstanceLookup(inClusterClient())
+}
+
+func newInstanceLookup(clients func() (workloadClient, error)) InstanceLookup {
+	return func(ctx context.Context, namespace, deploymentUID, podUID string) (string, bool, error) {
+		client, err := clients()
+		if err != nil {
+			return "", false, err
+		}
+		return client.agentRefOf(ctx, namespace, deploymentUID, podUID)
+	}
 }
 
 type clientsetClient struct {
@@ -138,6 +162,24 @@ func (c *clientsetClient) remove(ctx context.Context, namespace, name string) er
 		return fmt.Errorf("delete NetworkPolicy %s/%s: %w", namespace, name, err)
 	}
 	return nil
+}
+
+// agentRefOf finds the pod podUID among the pods of the registry Deployment
+// deploymentUID in namespace and returns its Agent reference. A terminating
+// pod still counts: it may finish its requests.
+func (c *clientsetClient) agentRefOf(ctx context.Context, namespace, deploymentUID, podUID string) (string, bool, error) {
+	pods, err := c.client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labels.SelectorFromSet(labels.Set{deploymentUIDLabel: deploymentUID}).String(),
+	})
+	if err != nil {
+		return "", false, fmt.Errorf("list pods of Deployment %s in %s: %w", deploymentUID, namespace, err)
+	}
+	for _, pod := range pods.Items {
+		if string(pod.UID) == podUID {
+			return pod.Annotations[agentRefAnnotation], true, nil
+		}
+	}
+	return "", false, nil
 }
 
 func (c *clientsetClient) getDeployment(ctx context.Context, namespace, name string) (*appsv1.Deployment, error) {

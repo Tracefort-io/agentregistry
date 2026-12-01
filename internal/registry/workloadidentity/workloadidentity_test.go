@@ -63,8 +63,23 @@ func assigned(prefix string) v1alpha1store.IdentityEvent {
 		Event: v1alpha1store.IdentityAssigned, SPIFFEIDPrefix: prefix,
 		DeploymentNamespace: "default", DeploymentName: "credit-desk", DeploymentUID: depUID,
 		AgentNamespace: "default", AgentName: "credit", AgentTag: "1.2.0",
+		WorkloadNamespace: "org-default",
 	}
 }
+
+// instanceOf is an InstanceFunc with one pod, podUID, of the Deployment depUID
+// in org-default, carrying the Agent reference ref ("" for none).
+func instanceOf(ref string) InstanceFunc {
+	return func(_ context.Context, namespace, deploymentUID, instanceUID string) (string, bool, error) {
+		if namespace != "org-default" || deploymentUID != depUID || instanceUID != podUID {
+			return "", false, nil
+		}
+		return ref, true, nil
+	}
+}
+
+// running is the pod the ID names, created for the assigned version.
+var running = instanceOf("default/credit:1.2.0")
 
 func historyOf(events map[string][]v1alpha1store.IdentityEvent) HistoryFunc {
 	return func(_ context.Context, prefix string) ([]v1alpha1store.IdentityEvent, error) {
@@ -103,7 +118,7 @@ func TestResolve(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, err := NewResolver(td, historyOf(map[string][]v1alpha1store.IdentityEvent{validPrefix: tt.events}))
+			r, err := NewResolver(td, historyOf(map[string][]v1alpha1store.IdentityEvent{validPrefix: tt.events}), running)
 			require.NoError(t, err)
 			res, err := r.Resolve(context.Background(), tt.subject, tt.certificate)
 			if tt.want != nil {
@@ -115,15 +130,72 @@ func TestResolve(t *testing.T) {
 			assert.Equal(t, Resolution{
 				SPIFFEID: validID, AgentNamespace: "default", AgentName: "credit", AgentTag: "1.2.0",
 				DeploymentNamespace: "default", DeploymentName: "credit-desk", DeploymentUID: depUID,
+				AgentFrom: AgentFromInstance,
 			}, res)
 		})
 	}
 }
 
+func TestResolveInstance(t *testing.T) {
+	history := historyOf(map[string][]v1alpha1store.IdentityEvent{validPrefix: {assigned(validPrefix)}})
+	revoked := assigned(validPrefix)
+	revoked.Event = v1alpha1store.IdentityRevoked
+
+	tests := []struct {
+		name      string
+		history   HistoryFunc
+		instances InstanceFunc
+		wantTag   string
+		wantNS    string
+		wantFrom  string
+		want      error
+	}{
+		{"the pod runs a newer version of the agent", history, instanceOf("default/credit:1.3.0"), "1.3.0", "default", AgentFromInstance, nil},
+		{"the pod runs the agent from another namespace", history, instanceOf("team-a/credit:2.0.0"), "2.0.0", "team-a", AgentFromInstance, nil},
+		{"a pod created before the runtime recorded its agent", history, instanceOf(""), "1.2.0", "default", AgentFromAssignment, nil},
+		{"no pod with the instance UID", history, func(context.Context, string, string, string) (string, bool, error) {
+			return "", false, nil
+		}, "", "", "", ErrUnknownInstance},
+		{"the pod records another agent", history, instanceOf("default/payments:1.0.0"), "", "", "", ErrRecordMismatch},
+		{"the pod's record is malformed", history, instanceOf("credit:1.0.0"), "", "", "", ErrRecordMismatch},
+		{"the pod's record has no tag", history, instanceOf("default/credit:"), "", "", "", ErrRecordMismatch},
+		{"revoked, whatever the pod says", historyOf(map[string][]v1alpha1store.IdentityEvent{validPrefix: {assigned(validPrefix), revoked}}),
+			instanceOf("default/credit:1.3.0"), "", "", "", ErrRevoked},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, err := NewResolver(td, tt.history, tt.instances)
+			require.NoError(t, err)
+			res, err := r.Resolve(context.Background(), validID, validID)
+			if tt.want != nil {
+				require.ErrorIs(t, err, tt.want)
+				assert.True(t, Rejected(err))
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantTag, res.AgentTag)
+			assert.Equal(t, tt.wantNS, res.AgentNamespace)
+			assert.Equal(t, "credit", res.AgentName)
+			assert.Equal(t, tt.wantFrom, res.AgentFrom)
+		})
+	}
+}
+
+func TestResolveInstanceUnreadable(t *testing.T) {
+	history := historyOf(map[string][]v1alpha1store.IdentityEvent{validPrefix: {assigned(validPrefix)}})
+	r, err := NewResolver(td, history, func(context.Context, string, string, string) (string, bool, error) {
+		return "", false, errors.New("Kubernetes API unavailable")
+	})
+	require.NoError(t, err)
+	_, err = r.Resolve(context.Background(), validID, validID)
+	require.Error(t, err)
+	assert.False(t, Rejected(err), "a failure to read the instance is not a verdict on the ID")
+}
+
 func TestResolveRecordsUnreadable(t *testing.T) {
 	r, err := NewResolver(td, func(context.Context, string) ([]v1alpha1store.IdentityEvent, error) {
 		return nil, errors.New("database down")
-	})
+	}, running)
 	require.NoError(t, err)
 	_, err = r.Resolve(context.Background(), validID, validID)
 	require.Error(t, err)
@@ -132,7 +204,7 @@ func TestResolveRecordsUnreadable(t *testing.T) {
 
 func check(t *testing.T, history HistoryFunc, headers map[string][]string) *httptest.ResponseRecorder {
 	t.Helper()
-	r, err := NewResolver(td, history)
+	r, err := NewResolver(td, history, running)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, CheckPath, nil)
 	for k, vs := range headers {
@@ -173,7 +245,7 @@ func TestHandler(t *testing.T) {
 }
 
 func TestHandlerServesOnlyTheCheck(t *testing.T) {
-	r, err := NewResolver(td, historyOf(nil))
+	r, err := NewResolver(td, historyOf(nil), running)
 	require.NoError(t, err)
 	rec := httptest.NewRecorder()
 	NewHandler(r, slog.New(slog.NewTextHandler(io.Discard, nil))).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v0/agents", nil))

@@ -9,6 +9,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/agentregistry-dev/agentregistry/pkg/api/v1alpha1"
@@ -233,4 +234,74 @@ func TestLogs(t *testing.T) {
 
 	_, err = a.Logs(ctx, types.LogsInput{Deployment: agentInput("x", "img", nil).Deployment})
 	require.ErrorContains(t, err, "has no workload")
+}
+
+func TestApplyRecordsTheAgentVersionOnPods(t *testing.T) {
+	tests := []struct {
+		name string
+		tag  string
+		want string
+	}{
+		{"tagged", "0.1.1", "default/credit-checker:0.1.1"},
+		{"another tag of the same agent", "0.2.0", "default/credit-checker:0.2.0"},
+		{"the default tag the store gives", "latest", "default/credit-checker:latest"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clientset := fake.NewClientset()
+			a := testAdapter(clientset)
+			in := agentInput("credit-checker", "img", nil)
+			in.Target.(*v1alpha1.Agent).Metadata.Tag = tt.tag
+			result, err := a.Apply(context.Background(), in)
+			require.NoError(t, err)
+			deployment, err := clientset.AppsV1().Deployments("org-default").Get(context.Background(), result.InternalMeta.RuntimeName, metav1.GetOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, deployment.Spec.Template.Annotations[agentRefAnnotation],
+				"each pod records the Agent version it was created for")
+		})
+	}
+}
+
+func TestInstanceLookup(t *testing.T) {
+	pod := func(name, uid, deploymentUID, ref string) *corev1.Pod {
+		p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: "org-default", UID: k8stypes.UID(uid),
+			Labels: map[string]string{deploymentUIDLabel: deploymentUID},
+		}}
+		if ref != "" {
+			p.Annotations = map[string]string{agentRefAnnotation: ref}
+		}
+		return p
+	}
+	clientset := fake.NewClientset(
+		pod("new", "pod-new", testDeploymentUID, "default/credit-checker:0.2.0"),
+		pod("old", "pod-old", testDeploymentUID, "default/credit-checker:0.1.0"),
+		pod("unrecorded", "pod-unrecorded", testDeploymentUID, ""),
+		pod("other", "pod-other", "another-deployment", "default/payments:1.0.0"),
+	)
+	client := newClientsetClient(clientset)
+	lookup := newInstanceLookup(func() (workloadClient, error) { return client, nil })
+
+	tests := []struct {
+		name      string
+		namespace string
+		podUID    string
+		wantRef   string
+		wantFound bool
+	}{
+		{"the new pod of a rolling update", "org-default", "pod-new", "default/credit-checker:0.2.0", true},
+		{"the old pod of a rolling update", "org-default", "pod-old", "default/credit-checker:0.1.0", true},
+		{"a pod created before the record", "org-default", "pod-unrecorded", "", true},
+		{"a pod of another Deployment", "org-default", "pod-other", "", false},
+		{"no such pod", "org-default", "pod-gone", "", false},
+		{"another namespace", "org-other", "pod-new", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ref, found, err := lookup(context.Background(), tt.namespace, testDeploymentUID, tt.podUID)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantFound, found)
+			assert.Equal(t, tt.wantRef, ref)
+		})
+	}
 }

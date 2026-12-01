@@ -54,7 +54,7 @@ func TestResolveSpans(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			recorder := recordSpans(t)
-			r, err := NewResolver(td, tt.history)
+			r, err := NewResolver(td, tt.history, running)
 			require.NoError(t, err)
 			_, _ = r.Resolve(context.Background(), tt.subject, tt.subject)
 
@@ -69,6 +69,10 @@ func TestResolveSpans(t *testing.T) {
 			assert.Equal(t, tt.subject, attrs["spiffe.id"])
 			if tt.wantOutcome == "resolved" {
 				assert.Equal(t, "default/credit:1.2.0", attrs["agentregistry.agent"])
+				assert.Equal(t, AgentFromInstance, attrs["agentregistry.agent_from"])
+				instance, ok := byName["identity.instance"]
+				require.True(t, ok, "the instance is read for a resolved ID")
+				assert.Equal(t, resolve.SpanContext().SpanID(), instance.Parent().SpanID(), "a child of identity.resolve")
 			} else {
 				assert.NotContains(t, attrs, "agentregistry.agent")
 			}

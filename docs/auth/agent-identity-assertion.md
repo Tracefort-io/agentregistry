@@ -146,7 +146,19 @@ Nothing the agent sends in its own headers is used. The registry then:
    resolves only if the prefix has an `assigned` record and no `revoked`
    record, and the record's org (Deployment namespace), agent and Deployment
    UID equal the ID's segments.
-4. **Answers.** On success, HTTP 200 with the resolved identity:
+4. **Finds the instance.** The ID's instance UID must be a pod of the
+   Deployment, in the workload namespace of the assignment; otherwise the ID
+   is rejected (a deleted pod, or an ID minted for a pod that never ran). The
+   Agent version comes from that pod: the KubernetesWorkload runtime records
+   `tracefort.io/agent-ref: <namespace>/<name>:<tag>` on each pod it creates,
+   so during a rolling update to a new tag each pod reports the version it
+   runs (a new tag of the same Agent keeps the identity). Only the registry
+   may change a pod carrying the identity labels (the org's admission
+   policy), so the record is trusted; its agent must be the ID's agent. A pod
+   created before the runtime recorded it reports the tag of the assignment
+   (the trace marks `agentregistry.agent_from=assignment`) until its next
+   rollout.
+5. **Answers.** On success, HTTP 200 with the resolved identity:
 
    | Response header | Value |
    |---|---|
@@ -158,7 +170,7 @@ Nothing the agent sends in its own headers is used. The registry then:
    Otherwise HTTP 403 with no detail; the reason is logged without any token.
 
 The check is not cached: every request is checked against the current
-records.
+records and pods.
 
 ### 3.4 Passing the resolved identity on
 
@@ -196,16 +208,21 @@ identity check run in the **PreRouting** phase of a policy attached to the
 | Prefix never assigned (unknown) | Identity check | 403 |
 | Prefix revoked | Identity check | 403 |
 | Org, agent or Deployment UID in the ID disagree with the record | Identity check | 403 |
+| Instance UID is not a pod of the Deployment | Identity check | 403 |
+| The pod's recorded Agent is another agent, or malformed | Identity check | 403 |
 | Identity check unreachable | Gateway (fail closed) | Rejected |
 
 ## 5. Revocation
 
-Four independent controls stop an identity:
+Five independent controls stop an identity:
 
 - **Registry record.** Deleting a Deployment records `revoked` for its prefix.
   The identity check rejects the prefix on the next request, even while an
   SVID issued earlier has not expired (JWT-SVID up to 5 minutes, X.509-SVID
   up to 1 hour).
+- **Running instance.** The identity check accepts only an ID whose instance
+  is a pod of the Deployment, so the SVIDs of a deleted pod stop working at
+  once, before they expire.
 - **Issuance.** When the workload is removed, its pods are gone, so SPIRE
   issues no new SVIDs for them; pod UIDs are never reused.
 - **Network.** The agent's NetworkPolicy allows only the gateway and DNS.

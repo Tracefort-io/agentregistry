@@ -33,7 +33,11 @@ func TestResolverWithIdentityRecords(t *testing.T) {
 
 	prefix := "spiffe://" + td + "/org/default/agent/credit/deployment/" + uid + "/"
 	id := prefix + "instance/" + podUID
-	resolver, err := NewResolver(td, store.IdentityHistory)
+	// The pod podUID runs, created before the runtime recorded its agent, so
+	// the version comes from the assignment.
+	resolver, err := NewResolver(td, store.IdentityHistory, func(_ context.Context, _, _, instanceUID string) (string, bool, error) {
+		return "", instanceUID == podUID, nil
+	})
 	require.NoError(t, err)
 
 	_, err = resolver.Resolve(ctx, id, id)

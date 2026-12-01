@@ -27,6 +27,12 @@ const (
 	// deploymentUIDLabel carries the registry Deployment's UID; the org's
 	// ClusterSPIFFEID puts it in the SPIFFE ID, so IDs are never reused.
 	deploymentUIDLabel = "tracefort.io/deployment-uid"
+	// agentRefAnnotation records on each pod the Agent it was created for,
+	// <namespace>/<name>:<tag>. A Deployment moved to a new tag of its Agent
+	// keeps its identity, so the identity check reads the version a pod runs
+	// from here. Only the registry may change a pod carrying the identity
+	// labels (the org's admission policy), so the annotation is trusted.
+	agentRefAnnotation = "tracefort.io/agent-ref"
 	// workloadLabel names this Deployment's objects, one set per registry
 	// Deployment (several may run the same agent).
 	workloadLabel  = "tracefort.io/workload"
@@ -40,6 +46,11 @@ const (
 )
 
 var errInvalidTarget = errors.New("invalid target")
+
+// AgentRef is the reference to an Agent version recorded on its pods.
+func AgentRef(namespace, name, tag string) string {
+	return namespace + "/" + name + ":" + tag
+}
 
 // Environment the adapter sets; a Deployment's env may not override them.
 const (
@@ -148,8 +159,11 @@ func buildWorkload(in types.ApplyInput, rcfg runtimeConfig, dcfg deployConfig) (
 			Replicas: &replicas,
 			Selector: &metav1.LabelSelector{MatchLabels: maps.Clone(selector)},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: maps.Clone(labels)},
-				Spec:       podSpec(name, strings.TrimSpace(agent.Spec.Source.Image), env, dcfg),
+				ObjectMeta: metav1.ObjectMeta{
+					Labels:      maps.Clone(labels),
+					Annotations: map[string]string{agentRefAnnotation: AgentRef(agent.Metadata.NamespaceOrDefault(), agentName, agent.Metadata.Tag)},
+				},
+				Spec: podSpec(name, strings.TrimSpace(agent.Spec.Source.Image), env, dcfg),
 			},
 		},
 	}

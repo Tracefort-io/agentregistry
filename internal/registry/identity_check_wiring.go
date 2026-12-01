@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/agentregistry-dev/agentregistry/internal/registry/config"
+	kubernetesruntime "github.com/agentregistry-dev/agentregistry/internal/registry/runtimes/kubernetes"
 	"github.com/agentregistry-dev/agentregistry/internal/registry/tracing"
 	"github.com/agentregistry-dev/agentregistry/internal/registry/workloadidentity"
 	"github.com/agentregistry-dev/agentregistry/pkg/api/v1alpha1"
@@ -29,7 +30,10 @@ func startIdentityCheckServer(cfg *config.Config, stores map[string]*v1alpha1sto
 	if deployments == nil {
 		return nil, errors.New("agent identity check: no Deployment store")
 	}
-	resolver, err := workloadidentity.NewResolver(cfg.IdentityTrustDomain, deployments.IdentityHistory)
+	// The KubernetesWorkload runtime records on each pod the Agent version it
+	// runs; the identity check reads it from there.
+	resolver, err := workloadidentity.NewResolver(cfg.IdentityTrustDomain, deployments.IdentityHistory,
+		workloadidentity.InstanceFunc(kubernetesruntime.NewInstanceLookup()))
 	if err != nil {
 		return nil, fmt.Errorf("agent identity check: %w", err)
 	}
