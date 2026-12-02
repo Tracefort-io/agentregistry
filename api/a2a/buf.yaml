@@ -1,0 +1,5 @@
+# The A2A protocol's normative definition (v1/a2a.proto), copied unmodified
+# from the A2A specification. See README.md.
+version: v2
+deps:
+  - buf.build/googleapis/googleapis

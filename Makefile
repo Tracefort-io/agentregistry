@@ -293,6 +293,15 @@ gen-openapi: ## Generate the OpenAPI specification
 	@echo "Generating OpenAPI spec..."
 	go run ./hack/tools/gen-openapi -output openapi.yaml
 
+# buf and protoc-gen-go are pinned in their own module (tools/proto/go.mod):
+# in tools/go.mod their dependencies would upgrade the linter's.
+PROTO_GO_TOOL ?= go tool -modfile=$(TOOLS_DIR)/proto/go.mod
+
+.PHONY: gen-a2a
+gen-a2a: ## Generate Go types from the A2A protocol definition (api/a2a)
+	@echo "Generating A2A Go types..."
+	$(PROTO_GO_TOOL) buf generate api/a2a --template api/a2a/buf.gen.yaml
+
 gen-client: gen-openapi install-ui ## Generate the TypeScript client
 	@echo "Generating TypeScript client..."
 	cd ui && npm run generate
@@ -575,13 +584,14 @@ fmt: ## Run the Go formatter
 	$(GOLANGCI_LINT) fmt
 
 .PHONY: verify
-verify: fmt mod-tidy gen-client charts-docs ## Run all verification checks
+verify: fmt mod-tidy gen-a2a gen-client charts-docs ## Run all verification checks
 	git diff --exit-code
 
 .PHONY: mod-tidy
 mod-tidy: ## Run go mod tidy on the main module and tools module
 	go mod tidy
 	cd $(TOOLS_DIR) && go mod tidy
+	cd $(TOOLS_DIR)/proto && go mod tidy
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Helm / Chart targets

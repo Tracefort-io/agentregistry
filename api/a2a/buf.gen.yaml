@@ -1,0 +1,16 @@
+# Generates Go types for the A2A protocol into pkg/a2a/v1 (make gen-a2a).
+# The proto's own go_package names the specification's module path, so it
+# is overridden with this repository's; the googleapis imports keep theirs.
+version: v2
+managed:
+  enabled: true
+  disable:
+    - module: buf.build/googleapis/googleapis
+  override:
+    - file_option: go_package
+      path: v1/a2a.proto
+      value: github.com/agentregistry-dev/agentregistry/pkg/a2a/v1;a2av1
+plugins:
+  - local: ["go", "tool", "-modfile=tools/proto/go.mod", "protoc-gen-go"]
+    out: pkg/a2a
+    opt: paths=source_relative

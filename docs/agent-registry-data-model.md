@@ -445,6 +445,64 @@ Agreed on 2026-12-02.
 | Signature trust | A trusted key store per organization; a `jku` key is accepted only if it's in the store (3.8). | Allowed by §8.4.3; fetching keys from arbitrary URLs is a trust and SSRF risk. |
 | Extended Agent Cards | Record the capability only; don't fetch the card (section 3). | Fetching needs an authenticated call to the agent, which has no inbound route. |
 
+## 11. Physical design
+
+Agreed on 2026-12-02. It maps the logical model onto the registry's existing storage.
+
+### 11.1 Where the registry stands
+
+- Agents and MCP servers are "tagged artifacts" in one generic store shared with skills, prompts, plugins and models: one row per `(namespace, name, tag)` with the spec as JSONB (`pkg/registry/v1alpha1store/store.go`; migration 001).
+- A missing tag becomes the literal tag `latest`, and re-applying a tag with new content replaces the row in place (ISSUES.md item 4a).
+- Status changes are already append-only, in `version_status_events` (migration 019). They are the model's Status Change (section 4) and stay as they are.
+- There is no organization column or row-level security. The code treats the registry namespace as the organization: SPIFFE IDs, workload namespaces (`org-<org>`) and OpenBao namespaces are built from it.
+
+### 11.2 Approach
+
+- **The API stays.** `Agent` and `MCPServer` resources and `POST /v0/apply` remain the write surface; the generic store keeps their version rows.
+- **New parts are tables keyed by the version row.** `agents.uid` and `mcp_servers.uid` become unique and are the foreign key of every new table. A version's parts are written in the same transaction as the version row.
+- **Every new table is append-only**, enforced by triggers as in migrations 019 and 020.
+- **Every new table has an `organization` column.** Until organizations are separated from namespaces, it equals the namespace, matching today's code. Row-level security and that separation get their own design.
+- **Documents are stored as bytes** (`bytea`), exactly as received, with their SHA-256. JSONB would normalize them.
+
+### 11.3 API changes
+
+| Resource | Change |
+|---|---|
+| `Agent` | `spec.card`: the Agent Card as published. Required for new versions whose `spec.source.protocol` is A2A (the default); A2A servers "MUST make an Agent Card available" (specification §8.1). |
+| `Agent` | The registry resolves `spec.source.image` to its manifest digest at publish time and records it with the version. |
+| `Agent` | `spec.mcpServers[].tools`: optional tool names (section 7.4). The entry stays a `ResourceRef` plus this field, so existing documents remain valid. |
+| `MCPServer` | `spec.serverJson`: the `server.json` as published. Required for new versions. Registry configuration (credential, launch settings) stays beside it in the spec. |
+| `Agent`, `MCPServer` | Version identity (decision "Version and tag"): the tag must equal the card's or `server.json`'s `version`; an omitted tag takes it. Re-applying a version with different content is refused. `latest` means the newest version that isn't deleted, not a literal tag. Other kinds are unchanged. |
+| Gateway routes | Each MCP server gets a versioned route and a version-less route that resolves to the newest version, replacing today's literal `latest` route. |
+
+Existing versions are kept as they are, because versions are immutable; the rules apply to versions published from now on.
+
+**Card validation comes from the proto.** The specification says derived forms "MUST be regenerated from the proto" (§1.4). Go types are generated from `a2a.proto`; a card is decoded with ProtoJSON and its `REQUIRED` fields are checked from the proto's field annotations. The stored document is never re-serialized from those types (section 3).
+
+### 11.4 Tables
+
+| Migration | Tables |
+|---|---|
+| Agent cards | `agent_cards` (one per agent version: document bytes and SHA-256, parsed card attributes); `agent_card_interfaces`, `agent_card_skills`, `agent_card_extensions`, `agent_card_security_schemes` (a check allows exactly one type's attributes), `agent_card_oauth_flows` (exactly one flow per OAuth 2.0 scheme), `agent_card_security_requirements` with their scheme entries (each names a scheme declared on the same card), `agent_card_signatures` |
+| Card trust | `trusted_keys` (per organization), `trusted_key_revocations`, `signature_checks` |
+| MCP server documents | `mcp_server_documents` (one per MCP server version: document bytes and SHA-256, parsed attributes); `mcp_server_icons`, `mcp_server_packages`, `mcp_server_remotes`, `mcp_server_inputs` (secret values are never stored) |
+| Tool observations | `tool_observations`, `observed_tools` |
+| Owners | `owner_assignments` (an assignment's end is the next assignment's start; rows are never updated) |
+| SBOMs | `sboms` |
+
+### 11.5 Order of work
+
+Each step is built, unit- and integration-tested and checked on the cluster before the next.
+
+1. Go types generated from `a2a.proto`, and card validation.
+2. Agent cards: `spec.card`, its tables, version identity for agents, `latest` as the newest version, the image digest.
+3. Card trust: trusted keys and signature checks.
+4. MCP server documents: `spec.serverJson`, its tables, version identity for MCP servers, the gateway routes.
+5. Tool observations.
+6. Owners.
+7. SBOMs.
+8. UI: the agent card grid and the card's detail view.
+
 ## Reading behind this model
 
 Read in full: `a2a.proto`, `docs/specification.md` and `docs/topics/` (A2A); the OCI image-spec documents and the distribution-spec; the `server.json` schema and the MCP Registry's `server.json` requirements; the MCP Tools, Lifecycle (2025-11-25), Discovery (2026-07-28), Pagination and Key Changes pages of both protocol versions.

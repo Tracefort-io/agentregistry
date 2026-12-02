@@ -1,0 +1,38 @@
+{
+  "name": "Magic 8-ball",
+  "description": "An agent that can tell your future... maybe.",
+  "version": "0.1.0",
+  "supportedInterfaces": [
+    {
+      "url": "https://example.com/agents/eightball",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "1.0"
+    }
+  ],
+  "capabilities": {
+    "streaming": true,
+    "extensions": [
+      {
+        "uri": "https://example.com/ext/konami-code/v1",
+        "description": "Provide cheat codes to unlock new fortunes",
+        "required": false,
+        "params": {
+          "hints": [
+            "When your sims need extra cash fast",
+            "You might deny it, but we've seen the evidence of those cows."
+          ]
+        }
+      }
+    ]
+  },
+  "defaultInputModes": ["text/plain"],
+  "defaultOutputModes": ["text/plain"],
+  "skills": [
+    {
+      "id": "fortune",
+      "name": "Fortune teller",
+      "description": "Seek advice from the mystical magic 8-ball",
+      "tags": ["mystical", "untrustworthy"]
+    }
+  ]
+}
