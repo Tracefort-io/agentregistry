@@ -41,7 +41,7 @@ func TestDefaultApplyFingerprintIncludesAgentMCPServerDependency(t *testing.T) {
 		},
 		Spec: v1alpha1.AgentSpec{
 			Title:      "assistant",
-			MCPServers: []v1alpha1.ResourceRef{{Name: "weather"}},
+			MCPServers: []v1alpha1.MCPServerUse{{ResourceRef: v1alpha1.ResourceRef{Name: "weather"}}},
 		},
 	}
 
@@ -73,7 +73,7 @@ func TestDefaultApplyFingerprintResultIncludesDependencySnapshot(t *testing.T) {
 			Name:      "assistant",
 		},
 		Spec: v1alpha1.AgentSpec{
-			MCPServers: []v1alpha1.ResourceRef{{Name: "weather"}},
+			MCPServers: []v1alpha1.MCPServerUse{{ResourceRef: v1alpha1.ResourceRef{Name: "weather"}}},
 		},
 	}
 
@@ -191,8 +191,8 @@ func TestDefaultApplyFingerprintIncludesAgentHarnessCompositionDependencies(t *t
 				Name: "weather",
 			}},
 			Instructions: &v1alpha1.ResourceRef{Name: "writer-instructions"},
-			MCPServers: []v1alpha1.ResourceRef{{
-				Name: "search",
+			MCPServers: []v1alpha1.MCPServerUse{{
+				ResourceRef: v1alpha1.ResourceRef{Name: "search"},
 			}},
 		},
 	}

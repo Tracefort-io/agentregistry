@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/agentregistry-dev/agentregistry/pkg/a2a/card/cardtest"
 )
 
 const testRuntimeType = "TestRuntime"
@@ -91,8 +93,9 @@ func TestAgentValidate_OK(t *testing.T) {
 		Metadata: ObjectMeta{Namespace: "default", Name: "alice"},
 		Spec: AgentSpec{
 			Title: "Alice",
-			MCPServers: []ResourceRef{
-				{Kind: KindMCPServer, Name: "tools", Tag: "v1"},
+			Card:  cardtest.Minimal("1.0.0"),
+			MCPServers: []MCPServerUse{
+				{ResourceRef: ResourceRef{Kind: KindMCPServer, Name: "tools", Tag: "v1"}},
 			},
 		},
 	}
@@ -103,7 +106,7 @@ func TestAgentValidate_RejectsWrongRefKind(t *testing.T) {
 	a := &Agent{
 		Metadata: ObjectMeta{Namespace: "default", Name: "a"},
 		Spec: AgentSpec{
-			MCPServers: []ResourceRef{{Kind: KindSkill, Name: "wrong", Tag: "v1"}},
+			MCPServers: []MCPServerUse{{ResourceRef: ResourceRef{Kind: KindSkill, Name: "wrong", Tag: "v1"}}},
 		},
 	}
 	paths := failedFields(t, a.Validate())
@@ -111,9 +114,11 @@ func TestAgentValidate_RejectsWrongRefKind(t *testing.T) {
 }
 
 func TestAgentValidate_AcceptsBlankOptionalFields(t *testing.T) {
+	// An agent that doesn't speak A2A has no required card; everything else
+	// is blank.
 	a := &Agent{
 		Metadata: ObjectMeta{Namespace: "default", Name: "minimal"},
-		Spec:     AgentSpec{}, // everything blank
+		Spec:     AgentSpec{Source: &AgentSource{Protocol: new(AgentProtocolHTTP)}},
 	}
 	require.NoError(t, a.Validate())
 }
@@ -137,7 +142,7 @@ func TestAgentValidate_Protocol(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			agent := &Agent{
 				Metadata: ObjectMeta{Namespace: "default", Name: "protocol-agent"},
-				Spec:     AgentSpec{Source: &AgentSource{Protocol: tt.protocol}},
+				Spec:     AgentSpec{Source: &AgentSource{Protocol: tt.protocol}, Card: cardtest.Minimal("1.0.0")},
 			}
 			err := agent.Validate()
 			if tt.wantErr {
@@ -184,7 +189,7 @@ func TestAgentValidate_IconURL(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &Agent{
 				Metadata: ObjectMeta{Namespace: "default", Name: "a"},
-				Spec:     AgentSpec{IconURL: tc.iconURL},
+				Spec:     AgentSpec{IconURL: tc.iconURL, Card: cardtest.Minimal("1.0.0")},
 			}
 			err := a.Validate()
 			if !tc.wantErr {
@@ -201,7 +206,7 @@ func TestAgentResolveRefs_OK(t *testing.T) {
 	a := &Agent{
 		Metadata: ObjectMeta{Namespace: "default", Name: "a"},
 		Spec: AgentSpec{
-			MCPServers: []ResourceRef{{Kind: KindMCPServer, Name: "tools", Tag: "v1"}},
+			MCPServers: []MCPServerUse{{ResourceRef: ResourceRef{Kind: KindMCPServer, Name: "tools", Tag: "v1"}}},
 		},
 	}
 	require.NoError(t, a.ResolveRefs(context.Background(), resolver))
@@ -217,9 +222,9 @@ func TestAgentResolveRefs_ReportsDangling(t *testing.T) {
 	a := &Agent{
 		Metadata: ObjectMeta{Namespace: "default", Name: "a", Tag: "v1"},
 		Spec: AgentSpec{
-			MCPServers: []ResourceRef{
-				{Kind: KindMCPServer, Name: "tools", Tag: "v1"},
-				{Kind: KindMCPServer, Name: "missing", Tag: "v1"},
+			MCPServers: []MCPServerUse{
+				{ResourceRef: ResourceRef{Kind: KindMCPServer, Name: "tools", Tag: "v1"}},
+				{ResourceRef: ResourceRef{Kind: KindMCPServer, Name: "missing", Tag: "v1"}},
 			},
 		},
 	}
@@ -237,11 +242,11 @@ func TestAgentResolveRefs_InheritsNamespace(t *testing.T) {
 	a := &Agent{
 		Metadata: ObjectMeta{Namespace: "team-a", Name: "a", Tag: "v1"},
 		Spec: AgentSpec{
-			MCPServers: []ResourceRef{
+			MCPServers: []MCPServerUse{
 				// blank namespace should inherit Agent's "team-a"
-				{Kind: KindMCPServer, Name: "local-tools", Tag: "v1"},
+				{ResourceRef: ResourceRef{Kind: KindMCPServer, Name: "local-tools", Tag: "v1"}},
 				// explicit namespace sticks
-				{Kind: KindMCPServer, Namespace: "shared", Name: "common", Tag: "v1"},
+				{ResourceRef: ResourceRef{Kind: KindMCPServer, Namespace: "shared", Name: "common", Tag: "v1"}},
 			},
 		},
 	}

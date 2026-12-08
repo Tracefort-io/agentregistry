@@ -51,6 +51,8 @@ metadata:
   namespace: default
   name: acme-planner
 spec:
+  source:
+    protocol: HTTP
   title: Planner
   description: planning agent
 `)
@@ -126,6 +128,8 @@ kind: Agent
 metadata:
   namespace: default
 spec:
+  source:
+    protocol: HTTP
   title: Missing name
 `)
 	results, err := c.Apply(context.Background(), yamlBody, client.ApplyOpts{})

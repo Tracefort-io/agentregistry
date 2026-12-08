@@ -243,7 +243,7 @@ func TestInitAgent_MCP_NamespacedRefs(t *testing.T) {
 			require.NoError(t, err)
 			var agent v1alpha1.Agent
 			require.NoError(t, yaml.Unmarshal(data, &agent))
-			assert.Equal(t, []v1alpha1.ResourceRef{tc.want}, agent.Spec.MCPServers)
+			assert.Equal(t, []v1alpha1.ResourceRef{tc.want}, agent.Spec.MCPServerRefs())
 		})
 	}
 }

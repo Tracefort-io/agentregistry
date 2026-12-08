@@ -375,7 +375,10 @@ func failResult(res arv0.ApplyResult, ae *applyError) arv0.ApplyResult {
 	case stageUpsert:
 		if ae.TagDeleted {
 			res.Error = fmt.Sprintf("%s/%s@%s was deleted; versions are immutable, apply it under a new tag",
-				res.Namespace, res.Name, res.Tag)
+				res.Namespace, res.Name, ae.Tag)
+		} else if ae.VersionImmutable {
+			res.Error = fmt.Sprintf("%s/%s@%s already exists with different content; versions are immutable, publish the change as a new version",
+				res.Namespace, res.Name, ae.Tag)
 		} else if ae.Terminating {
 			res.Error = fmt.Sprintf("object %s/%s is terminating; delete + re-apply once GC purges the row",
 				res.Namespace, res.Name)
@@ -442,8 +445,10 @@ func stageForApproval(ctx context.Context, cfg ApplyConfig, store *v1alpha1store
 // deleted tag comes first: it can never be applied (versions are
 // immutable), whatever the other checks say; a nil store skips it. The
 // other checks run on a copy: validation may canonicalize fields, and the
-// held document must stay the one whose hash the denial is bound to. err
-// reports that the checks could not run.
+// held document must stay the one whose hash the denial is bound to. Last,
+// a change to an existing immutable version is refused, compared as the
+// validated copy would be written. err reports that the checks could not
+// run.
 func checkBeforeHolding(ctx context.Context, cfg ApplyConfig, store *v1alpha1store.Store, obj v1alpha1.Object, meta v1alpha1.ObjectMeta) (*applyError, error) {
 	if store != nil {
 		if cae := refuseDeletedTag(ctx, store, meta); cae != nil {
@@ -454,7 +459,13 @@ func checkBeforeHolding(ctx context.Context, cfg ApplyConfig, store *v1alpha1sto
 	if err != nil {
 		return nil, err
 	}
-	return checkObject(ctx, check, cfg.Resolver, cfg.RegistryValidator), nil
+	if cae := checkObject(ctx, check, cfg.Resolver, cfg.RegistryValidator); cae != nil {
+		return cae, nil
+	}
+	if store != nil {
+		return refuseVersionConflict(ctx, store, check), nil
+	}
+	return nil, nil
 }
 
 // copyObject returns a deep copy of obj: its spec through the JSON encoding,

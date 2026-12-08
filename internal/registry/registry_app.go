@@ -256,15 +256,20 @@ func App(ctx context.Context, opts ...types.AppOptions) error {
 	perKindHooks.Audit = auditWiring.recorder
 	wireSecretService(&perKindHooks, stores, secretStore)
 	hookGatewayConfig(&perKindHooks, gatewayConfig)
+	var ociSecrets secret.Resolver
+	if secretStore != nil {
+		ociSecrets = secretResolver
+	}
 	if options.RegistryValidator == nil {
-		var resolver secret.Resolver
-		if secretStore != nil {
-			resolver = secretResolver
-		}
-		if options.RegistryValidator, err = buildRegistryValidator(cfg, resolver); err != nil {
+		if options.RegistryValidator, err = buildRegistryValidator(cfg, ociSecrets); err != nil {
 			return err
 		}
 	}
+	imageDigests, err := buildImageDigestResolver(cfg, ociSecrets)
+	if err != nil {
+		return err
+	}
+	hookAgentImages(&perKindHooks, v1alpha1store.NewAgentImages(pool, pkgdb.OSSSchemaRegistry().MustGet(pkgdb.OSSSourceName)), imageDigests)
 	routeOpts := buildRouteOptions(options, stores, deploymentAdapters, perKindHooks)
 	routeOpts.AuditLister = auditWiring.lister
 	routeOpts.IsRegistryAdmin = authz.IsRegistryAdmin

@@ -1,0 +1,12 @@
+DROP TABLE IF EXISTS agent_images;
+DROP TABLE IF EXISTS agent_card_signatures;
+DROP TABLE IF EXISTS agent_card_security_requirement_entries;
+DROP TABLE IF EXISTS agent_card_security_requirements;
+DROP TABLE IF EXISTS agent_card_oauth_flows;
+DROP TABLE IF EXISTS agent_card_security_schemes;
+DROP TABLE IF EXISTS agent_card_extensions;
+DROP TABLE IF EXISTS agent_card_skills;
+DROP TABLE IF EXISTS agent_card_interfaces;
+DROP TABLE IF EXISTS agent_cards;
+DROP FUNCTION IF EXISTS registry_records_append_only();
+DROP INDEX IF EXISTS agents_uid_key;

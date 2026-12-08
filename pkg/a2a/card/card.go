@@ -10,7 +10,9 @@
 //     read from the generated descriptors, so they follow the proto;
 //   - a SecurityScheme sets exactly one scheme and OAuthFlows exactly one flow
 //     (the proto's oneofs);
-//   - a security requirement names only schemes the card declares.
+//   - a security requirement names only schemes the card declares;
+//   - the values the proto's comments define: skill ids are unique within
+//     the card, and an API key's location is query, header or cookie.
 //
 // Validate only reads the card. It never re-serializes it: the card is kept
 // exactly as published, because its signatures are computed over the
@@ -86,6 +88,7 @@ func Validate(document []byte) (*a2av1.AgentCard, error) {
 	violations = append(violations, checkRequired(card.ProtoReflect(), "")...)
 	violations = append(violations, checkOneofs(card)...)
 	violations = append(violations, checkRequirementSchemes(card)...)
+	violations = append(violations, checkDocumentedValues(card)...)
 	if len(violations) > 0 {
 		return nil, &InvalidError{Violations: violations}
 	}
@@ -225,6 +228,37 @@ func checkRequirementSchemes(card *a2av1.AgentCard) []Violation {
 	violations := check(card.GetSecurityRequirements(), "securityRequirements")
 	for i, skill := range card.GetSkills() {
 		violations = append(violations, check(skill.GetSecurityRequirements(), fmt.Sprintf("skills[%d].securityRequirements", i))...)
+	}
+	return violations
+}
+
+// apiKeyLocations are the values the proto allows for an API key's location:
+// "Valid values are "query", "header", or "cookie"" (APIKeySecurityScheme).
+var apiKeyLocations = []string{"query", "header", "cookie"}
+
+// checkDocumentedValues reports values the proto's comments rule out: a
+// skill id that isn't unique within the card ("A unique identifier for the
+// agent's skill", AgentSkill.id), and an API key location other than query,
+// header or cookie.
+func checkDocumentedValues(card *a2av1.AgentCard) []Violation {
+	var violations []Violation
+	seen := make(map[string]bool, len(card.GetSkills()))
+	for i, skill := range card.GetSkills() {
+		if id := skill.GetId(); id != "" {
+			if seen[id] {
+				violations = append(violations, Violation{Path: fmt.Sprintf("skills[%d].id", i), Message: fmt.Sprintf("%q is not unique within the card", id)})
+			}
+			seen[id] = true
+		}
+	}
+	for _, name := range sortedKeys(card.GetSecuritySchemes()) {
+		apiKey := card.GetSecuritySchemes()[name].GetApiKeySecurityScheme()
+		if apiKey != nil && apiKey.GetLocation() != "" && !slices.Contains(apiKeyLocations, apiKey.GetLocation()) {
+			violations = append(violations, Violation{
+				Path:    fmt.Sprintf("securitySchemes[%q].apiKeySecurityScheme.location", name),
+				Message: fmt.Sprintf("must be one of %s", strings.Join(apiKeyLocations, ", ")),
+			})
+		}
 	}
 	return violations
 }

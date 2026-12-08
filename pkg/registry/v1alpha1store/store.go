@@ -84,7 +84,26 @@ type Store struct {
 	identityEvents string
 	behavior       StoreBehavior
 	internalMeta   bool
+	// immutableVersions refuses to replace a tagged version with different
+	// content (WithImmutableVersions).
+	immutableVersions bool
+	// derivedLatest makes "latest" the newest version that isn't deleted
+	// instead of the literal "latest" tag (WithDerivedLatest).
+	derivedLatest bool
+	// parts stores a version's parts with it (WithVersionParts).
+	parts VersionPartsWriter
 }
+
+// VersionPartsWriter stores the parts of a newly created tagged version, in
+// the transaction that inserts the version's row. uid is the version row's
+// uid, the parts' foreign key.
+type VersionPartsWriter interface {
+	WriteVersionParts(ctx context.Context, tx pgx.Tx, uid string, obj v1alpha1.Object) error
+}
+
+// ErrVersionImmutable reports an apply that would change an existing version
+// of a kind whose versions are immutable: new content needs a new version.
+var ErrVersionImmutable = errors.New("v1alpha1 store: versions are immutable; publish the change as a new version")
 
 // StoreOption configures optional Store capabilities.
 type StoreOption func(*Store)
@@ -94,6 +113,76 @@ func WithInternalMeta() StoreOption {
 	return func(store *Store) {
 		store.internalMeta = true
 	}
+}
+
+// WithImmutableVersions refuses to replace a tagged version with different
+// content (ErrVersionImmutable); applying the same content stays a no-op.
+func WithImmutableVersions() StoreOption {
+	return func(store *Store) {
+		store.immutableVersions = true
+	}
+}
+
+// WithDerivedLatest makes GetLatest, a blank-tag GetByRef, and List and
+// FindReferrers with LatestOnly select the newest version of each name that
+// isn't deleted, by creation time, instead of the literal "latest" tag.
+func WithDerivedLatest() StoreOption {
+	return func(store *Store) {
+		store.derivedLatest = true
+	}
+}
+
+// WithVersionParts stores each newly created version's parts with writer,
+// in the version's own transaction.
+func WithVersionParts(writer VersionPartsWriter) StoreOption {
+	return func(store *Store) {
+		store.parts = writer
+	}
+}
+
+// VersionConflict reports, before a write, whether applying obj would change
+// an existing version of a kind whose versions are immutable: it returns
+// ErrVersionImmutable when the live version at obj's tag has different
+// content, and nil when there is no such version, its content is the same,
+// or the kind's versions can be replaced. A deleted version is TagDeleted's
+// to report. It compares content hashes as Upsert does, and reads without a
+// lock, so Upsert still decides at write time.
+func (s *Store) VersionConflict(ctx context.Context, obj v1alpha1.Object) error {
+	if s.behavior != TaggedArtifactStore || !s.immutableVersions || obj == nil {
+		return nil
+	}
+	meta := obj.GetMetadata()
+	if meta == nil || meta.Namespace == "" || meta.Name == "" {
+		return nil
+	}
+	tag := meta.Tag
+	if tag == "" {
+		tag = DefaultTag()
+	}
+	specJSON, err := obj.MarshalSpec()
+	if err != nil {
+		return fmt.Errorf("v1alpha1 store: marshal spec: %w", err)
+	}
+	incomingHash, err := ContentHash(meta, specJSON)
+	if err != nil {
+		return fmt.Errorf("v1alpha1 store: content hash: %w", err)
+	}
+	var existingHash string
+	err = s.pool.QueryRow(ctx,
+		fmt.Sprintf(`
+			SELECT content_hash
+			FROM %s
+			WHERE namespace=$1 AND name=$2 AND tag=$3 AND deletion_timestamp IS NULL`, s.qualified),
+		meta.Namespace, meta.Name, tag).Scan(&existingHash)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("version conflict: %w", err)
+	case existingHash != incomingHash:
+		return ErrVersionImmutable
+	}
+	return nil
 }
 
 // Behavior reports which private persistence behavior this Store uses. Generic
@@ -112,8 +201,12 @@ func (s *Store) Behavior() StoreBehavior {
 // Store does not depend on the connection's search_path.
 //
 // For mutable object tables, use NewMutableObjectStore.
-func NewStore(pool *pgxpool.Pool, schema pkgdb.Schema, table string) *Store {
-	return &Store{pool: pool, table: table, qualified: schema.Qualify(table), events: schema.Qualify(versionStatusEventsTable), behavior: TaggedArtifactStore}
+func NewStore(pool *pgxpool.Pool, schema pkgdb.Schema, table string, options ...StoreOption) *Store {
+	store := &Store{pool: pool, table: table, qualified: schema.Qualify(table), events: schema.Qualify(versionStatusEventsTable), behavior: TaggedArtifactStore}
+	for _, option := range options {
+		option(store)
+	}
+	return store
 }
 
 // NewMutableObjectStore constructs a mutable-object Store for tables keyed by
@@ -278,14 +371,14 @@ func (s *Store) Upsert(ctx context.Context, obj v1alpha1.Object, opts ...UpsertO
 	}
 
 	if s.behavior == TaggedArtifactStore {
-		return s.upsertTagged(ctx, meta, specJSON)
+		return s.upsertTagged(ctx, obj, meta, specJSON)
 	}
 	return s.upsertMutable(ctx, meta, specJSON, opt)
 }
 
 // upsertTagged implements the tag apply semantics for tagged artifact tables.
 // See Upsert for the full state machine.
-func (s *Store) upsertTagged(ctx context.Context, meta *v1alpha1.ObjectMeta, specJSON json.RawMessage) (UpsertResult, error) {
+func (s *Store) upsertTagged(ctx context.Context, obj v1alpha1.Object, meta *v1alpha1.ObjectMeta, specJSON json.RawMessage) (UpsertResult, error) {
 	if meta.Tag == "" {
 		meta.Tag = DefaultTag()
 	}
@@ -354,6 +447,11 @@ func (s *Store) upsertTagged(ctx context.Context, meta *v1alpha1.ObjectMeta, spe
 				meta.Namespace, meta.Name, meta.Tag, incomingLabelsJSON, incomingAnnotationsJSON, []byte(specJSON), incomingHash).Scan(&uid); err != nil {
 				return fmt.Errorf("insert tag: %w", err)
 			}
+			if s.parts != nil {
+				if err := s.parts.WriteVersionParts(ctx, tx, uid, obj); err != nil {
+					return fmt.Errorf("store version parts: %w", err)
+				}
+			}
 			result = UpsertResult{Tag: meta.Tag, UID: uid, Generation: 1, Outcome: UpsertCreated}
 			return nil
 		}
@@ -361,6 +459,9 @@ func (s *Store) upsertTagged(ctx context.Context, meta *v1alpha1.ObjectMeta, spe
 		if incomingHash == existingHash {
 			result = UpsertResult{Tag: meta.Tag, UID: existingUID, Generation: existingGeneration, Outcome: UpsertNoOp}
 			return nil
+		}
+		if s.immutableVersions {
+			return ErrVersionImmutable
 		}
 
 		nextGeneration := existingGeneration + 1
@@ -795,6 +896,15 @@ func (s *Store) GetByRef(ctx context.Context, namespace, name, tag string) (*v1a
 // Terminating rows are excluded.
 func (s *Store) GetLatest(ctx context.Context, namespace, name string) (*v1alpha1.RawObject, error) {
 	var query string
+	if s.behavior == TaggedArtifactStore && s.derivedLatest {
+		row := s.pool.QueryRow(ctx, fmt.Sprintf(`
+			SELECT %s
+			FROM %s
+			WHERE namespace=$1 AND name=$2 AND deletion_timestamp IS NULL
+			ORDER BY created_at DESC, tag DESC
+			LIMIT 1`, s.selectColumns(), s.qualified), namespace, name)
+		return scanRow(row, true)
+	}
 	if s.behavior == TaggedArtifactStore {
 		query = fmt.Sprintf(`
 			SELECT %s
@@ -820,6 +930,15 @@ func (s *Store) GetLatest(ctx context.Context, namespace, name string) (*v1alpha
 // Returns pkgdb.ErrNotFound only when no row exists at all.
 func (s *Store) GetLatestIncludingTerminating(ctx context.Context, namespace, name string) (*v1alpha1.RawObject, error) {
 	var query string
+	if s.behavior == TaggedArtifactStore && s.derivedLatest {
+		row := s.pool.QueryRow(ctx, fmt.Sprintf(`
+			SELECT %s
+			FROM %s
+			WHERE namespace=$1 AND name=$2
+			ORDER BY created_at DESC, tag DESC
+			LIMIT 1`, s.selectColumns(), s.qualified), namespace, name)
+		return scanRow(row, true)
+	}
 	if s.behavior == TaggedArtifactStore {
 		query = fmt.Sprintf(`
 			SELECT %s
@@ -1045,6 +1164,8 @@ func (s *Store) List(ctx context.Context, opts ListOpts) ([]*v1alpha1.RawObject,
 		case opts.Tag != "":
 			args = append(args, opts.Tag)
 			where = append(where, fmt.Sprintf("tag = $%d", len(args)))
+		case opts.LatestOnly && s.derivedLatest:
+			where = append(where, s.derivedLatestPredicate())
 		case opts.LatestOnly:
 			args = append(args, DefaultTag())
 			where = append(where, fmt.Sprintf("tag = $%d", len(args)))
@@ -1213,6 +1334,16 @@ func (s *Store) encodeListCursor(obj *v1alpha1.RawObject) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(payload), nil
 }
 
+// derivedLatestPredicate selects, for each (namespace, name), the newest
+// version that isn't deleted (WithDerivedLatest).
+func (s *Store) derivedLatestPredicate() string {
+	return fmt.Sprintf(`(namespace, name, tag) IN (
+			SELECT DISTINCT ON (namespace, name) namespace, name, tag
+			FROM %s
+			WHERE deletion_timestamp IS NULL
+			ORDER BY namespace, name, created_at DESC, tag DESC)`, s.qualified)
+}
+
 func (s *Store) listOrderBy() string {
 	if s.behavior == TaggedArtifactStore {
 		return "namespace, name, tag, updated_at"
@@ -1248,7 +1379,10 @@ func (s *Store) FindReferrers(ctx context.Context, pathJSON json.RawMessage, opt
 		query += fmt.Sprintf(" AND namespace = $%d", len(args))
 	}
 	if opts.LatestOnly {
-		if s.behavior == TaggedArtifactStore {
+		switch {
+		case s.behavior == TaggedArtifactStore && s.derivedLatest:
+			query += " AND " + s.derivedLatestPredicate()
+		case s.behavior == TaggedArtifactStore:
 			args = append(args, DefaultTag())
 			query += fmt.Sprintf(" AND tag = $%d", len(args))
 		}

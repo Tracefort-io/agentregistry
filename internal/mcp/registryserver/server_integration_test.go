@@ -185,10 +185,12 @@ func TestRunList_TagFilter(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rows)
 
+	// For Agents "latest" is the newest version that isn't deleted, not the
+	// literal "latest" tag (docs/agent-registry-data-model.md, section 11).
 	rows, _, err = runList(ctx, store, v1alpha1.KindAgent, nil, nil, listInput{Tag: "LATEST"})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	assert.Equal(t, "latest", rows[0].Metadata.Tag)
+	assert.Equal(t, "v2", rows[0].Metadata.Tag)
 }
 
 // TestGetEnvelope_Authz exercises the get read path's RBAC seam: denial

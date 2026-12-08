@@ -174,6 +174,16 @@ func TestValidate(t *testing.T) {
 			[]string{`securityRequirements[0].schemes["missing"]`},
 		},
 		{
+			"duplicate skill id",
+			strings.Replace(withExtra(""), `"tags": ["echo"]}]`, `"tags": ["echo"]}, {"id": "echo", "name": "Again", "description": "Again.", "tags": ["echo"]}]`, 1),
+			[]string{"skills[1].id"},
+		},
+		{
+			"api key location outside query, header, cookie",
+			withExtra(`"securitySchemes": {"key": {"apiKeySecurityScheme": {"location": "body", "name": "X-Key"}}}`),
+			[]string{`securitySchemes["key"].apiKeySecurityScheme.location`},
+		},
+		{
 			"skill requirement names an undeclared scheme",
 			strings.Replace(withExtra(""), `"tags": ["echo"]}`, `"tags": ["echo"], "securityRequirements": [{"schemes": {"missing": {"list": []}}}]}`, 1),
 			[]string{`skills[0].securityRequirements[0].schemes["missing"]`},

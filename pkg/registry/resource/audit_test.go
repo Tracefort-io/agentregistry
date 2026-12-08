@@ -44,7 +44,7 @@ func agentDoc(name, tag string) string {
 	if tag != "" {
 		doc += "  tag: " + tag + "\n"
 	}
-	return doc + "spec:\n  title: T\n"
+	return doc + "spec:\n  source:\n    protocol: HTTP\n  title: T\n"
 }
 
 func TestAudit_RecordsEveryApplyAndDelete(t *testing.T) {
@@ -124,7 +124,7 @@ func TestAudit_SkipsSystemSession(t *testing.T) {
 	pool := v1alpha1store.NewTestPool(t)
 	store := v1alpha1store.NewStore(pool, v1alpha1store.TestSchema(), "agents")
 	rec := &auditCollector{}
-	obj := &v1alpha1.Agent{Metadata: v1alpha1.ObjectMeta{Namespace: "default", Name: "sys"}, Spec: v1alpha1.AgentSpec{Title: "T"}}
+	obj := &v1alpha1.Agent{Metadata: v1alpha1.ObjectMeta{Namespace: "default", Name: "sys"}, Spec: v1alpha1.AgentSpec{Source: &v1alpha1.AgentSource{Protocol: new(v1alpha1.AgentProtocolHTTP)}, Title: "T"}}
 	obj.SetTypeMeta(v1alpha1.TypeMeta{APIVersion: v1alpha1.GroupVersion, Kind: v1alpha1.KindAgent})
 
 	res := resource.ApplyObject(auth.WithSystemContext(t.Context()), resource.ApplyConfig{

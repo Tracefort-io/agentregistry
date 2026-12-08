@@ -158,7 +158,7 @@ func (r *Reconciler) desired(ctx context.Context, exclude []string) (map[string]
 		if !ok {
 			continue
 		}
-		for _, serverRef := range agent.Spec.MCPServers {
+		for _, serverRef := range agent.Spec.MCPServerRefs() {
 			serverRef.Kind = orDefault(serverRef.Kind, v1alpha1.KindMCPServer)
 			serverRef.Namespace = orDefault(serverRef.Namespace, agent.Metadata.NamespaceOrDefault())
 			if serverRef.Namespace != namespace {

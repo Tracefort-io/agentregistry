@@ -568,13 +568,21 @@ func seedMCPServerWithIdentifier(t *testing.T, stores map[string]*v1alpha1store.
 	require.NoError(t, err)
 }
 
+func mcpServerUses(refs []v1alpha1.ResourceRef) []v1alpha1.MCPServerUse {
+	out := make([]v1alpha1.MCPServerUse, len(refs))
+	for i, ref := range refs {
+		out[i] = v1alpha1.MCPServerUse{ResourceRef: ref}
+	}
+	return out
+}
+
 func seedAgent(t *testing.T, stores map[string]*v1alpha1store.Store, name string, mcpServers []v1alpha1.ResourceRef) {
 	t.Helper()
 	_, err := stores[v1alpha1.KindAgent].Upsert(context.Background(), &v1alpha1.Agent{
 		Metadata: v1alpha1.ObjectMeta{Namespace: "default", Name: name},
 		Spec: v1alpha1.AgentSpec{
 			Title:      "test agent",
-			MCPServers: mcpServers,
+			MCPServers: mcpServerUses(mcpServers),
 		},
 	})
 	require.NoError(t, err)

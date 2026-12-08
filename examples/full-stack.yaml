@@ -57,6 +57,23 @@ spec:
   source:
     image: ghcr.io/acme/summarizer:v1.0.0
   description: "An agent that summarizes documents"
+  # The A2A Agent Card the agent serves; its version is this Agent version's tag.
+  card:
+    name: Summarizer
+    description: Summarizes documents.
+    version: "1.0.0"
+    supportedInterfaces:
+      - url: https://summarizer.example.com/a2a/v1
+        protocolBinding: JSONRPC
+        protocolVersion: "1.0"
+    capabilities: {}
+    defaultInputModes: ["text/plain"]
+    defaultOutputModes: ["text/plain"]
+    skills:
+      - id: summarize
+        name: Summarize
+        description: Summarizes a document into a few sentences.
+        tags: ["summarization"]
   # References to resources defined above -- resolved from the registry at deploy time.
   mcpServers:
     - kind: MCPServer

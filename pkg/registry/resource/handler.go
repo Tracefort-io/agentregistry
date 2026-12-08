@@ -688,6 +688,11 @@ func mapApplyErrorToHuma(ae *applyError, kind, ns, name, tag string) error {
 				"%s %s/%s@%s was deleted; versions are immutable, apply it under a new tag",
 				kind, ns, name, tag))
 		}
+		if ae.VersionImmutable {
+			return huma.Error409Conflict(fmt.Sprintf(
+				"%s %s/%s@%s already exists with different content; versions are immutable, publish the change as a new version",
+				kind, ns, name, tag))
+		}
 		if ae.Terminating {
 			return huma.Error409Conflict(fmt.Sprintf(
 				"%s %s/%s/%s is terminating; delete + re-apply once GC purges the row",

@@ -1,6 +1,6 @@
 # Pending issues
 
-Open work and known problems in this repository. Remove an entry when it's fixed, and say in the commit which one it closes. Last updated 2026-12-01.
+Open work and known problems in this repository. Remove an entry when it's fixed, and say in the commit which one it closes. Last updated 2026-12-08.
 
 ## In progress
 
@@ -20,11 +20,13 @@ Known flaws:
 - **A decision in code, not Rego:** who may see or withdraw a held change under `/v0/approvals` (the requester or an admin) is decided in the registry's code, not by OPA (`ars_caller`).
 - **Decisions missing from the audit log:** the registry records a held change (`request-approval`) and the approved apply, but not who approved, denied or withdrew it. The PDP records those as OpenTelemetry logs, which reach nothing unless it has an OTLP endpoint.
 - **Reference policy's data path:** [approvals.rego](docs/auth/authzen/approvals.rego) reads `data.registry.*`, but a `data.json` in a policy repository's `authzen/` directory loads at `data.authzen.registry`. The deployed policy had to be adapted.
+- *Platform:* **A refusal before holding isn't audited as such:** when the check before holding refuses a writer's change (a version conflict, a deleted version, an invalid document), the audit log records only the PDP's `denied` ("approval required"); the refusal itself, which the writer receives as `failed`, isn't recorded. Seen on 2026-12-08 (audit row 220).
+- *Platform:* **Self-decision answers 404:** on 2026-12-03 a writer deciding their own request got `404 approval request not found`; on 2026-11-19 the same case was recorded as `403`. Not investigated.
 
 Not built yet:
 
 - **Stale detection:** a live resource that changed between request and approval isn't detected; the reviewed document is applied over it.
-- **No diff in the review:** the review page shows the submitted document, not a diff against the live resource.
+- **Review page:** see item 17 (raw JSON, kind of change not explained, no diff against what exists).
 - **Single-resource routes:** `PUT` and `DELETE` on a single resource don't hold changes; they answer `403 approval required`.
 - **Static approvers:** approvers are a static list in policy data.
 - **Notifications:** none, for example to Slack or Teams.
@@ -57,9 +59,22 @@ It was seen twice: when a schema-name clash crashed route registration, and when
 
 `metadata.tag: Bad Tag!` is accepted on `POST /v0/apply`, although the tag rule (`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`) forbids it. Names are validated; tags aren't.
 
-### 4a. A tagged version can still be overwritten
+### 4a. A tagged version can still be overwritten (except Agents)
 
-Registry records are immutable, and a delete now keeps the version and appends a `deleted` status change (`version_status_events`). But re-applying an existing tag with different content still replaces that version in place (`UpsertReplaced` in `pkg/registry/v1alpha1store/store.go`), including the default `latest` tag. Immutable versions need new content under a new tag; `latest` would then point to the newest version, as the MCP Registry's `isLatest` does, instead of being a tag that is rewritten.
+Registry records are immutable, and a delete now keeps the version and appends a `deleted` status change (`version_status_events`). Agent versions are immutable too: an Agent version is identified by its Agent Card's version, re-applying it with different content is refused, and `latest` is the newest version that isn't deleted ([agent-registry-data-model.md](docs/agent-registry-data-model.md), section 11). For MCP servers, skills, prompts, plugins and models, re-applying an existing tag with different content still replaces that version in place (`UpsertReplaced` in `pkg/registry/v1alpha1store/store.go`), including the default `latest` tag. MCP servers follow in step 4 of that design.
+
+### 4b. Agent Cards (data model step 2): loose ends
+
+Found while testing step 2 on the k3s cluster, 2026-12-03 and 2026-12-04.
+
+- *Platform:* **Unused 409 for Agents:** `mapApplyErrorToHuma` (`pkg/registry/resource/handler.go`) maps an immutable-version refusal to `409`, but Agents have no single-resource `PUT`; they're written only by `POST /v0/apply`, which reports every refusal inside `200` as `status: failed`.
+- *Platform:* **Registry copies of card fields:** an Agent still carries `spec.description` (and `spec.title`) beside the card's own name and description. The data model's decision "Duplicated fields" ([agent-registry-data-model.md](docs/agent-registry-data-model.md), section 10) says the registry keeps no separate copies.
+- *Platform:* **`arctl init agent` writes no card:** the generated `agent.yaml` has no `spec.card`, so applying it fails for an A2A agent (the default protocol).
+- *Test:* **End-to-end tests apply card-less A2A agents:** `test/e2e` (declarative, tagging, remote resources, init/build/run) apply A2A Agents without a card, which are now refused. They need kind and weren't run.
+
+### 4c. The control-plane trigger depends on the connection's search path (platform)
+
+Migration 009's trigger function `record_control_plane_event` inserts into `control_plane_events` without a schema name and without its own `search_path`, so an insert into `agents` (or another source table) fails with `relation "control_plane_events" does not exist` on any connection whose search path doesn't include the registry's schema. The upgrade orchestrator avoids it by copying legacy data before migration 009 is applied; a test that applied all migrations first hit it (item 11a).
 
 ## Gaps
 
@@ -99,6 +114,10 @@ Only Keycloak has been tested; Entra ID hasn't. [test/authe2e](test/authe2e/READ
 - **Go version:** with Go 1.27 installed, the pinned golangci-lint can't read the standard library. Run `GOTOOLCHAIN=go1.26.9 make lint`.
 - **Network-dependent test:** `TestValidateNPM_RealPackages` calls the real npm registry and fails when DNS or the network is unavailable.
 
+### 11a. Failing test (test)
+
+- *Test:* **`TestRunOSS_AtVersionFloorProceeds`** (`test/integration/database/legacymigrate_oss_integration_test.go`) fails with `relation "control_plane_events" does not exist`. Its helper `applyOSSSchema` says it brings the schema "up to 001" but calls `mg.Up()`, which applies every migration, so migration 009's trigger exists during the legacy copy (item 4c). The orchestrator applies only 001 before the copy (`pkg/registry/database/orchestrator/orchestrator.go`). Confirmed by reproduction on 2026-12-07 (the kept test database was at migration 22 with the trigger installed). Failed the same way before data model step 2.
+
 ## Roadmap
 
 ### 12. Features not started
@@ -129,6 +148,61 @@ Registration gaps:
 
 - **Private npm and PyPI registries:** private OCI registries can be listed in `OCI_REGISTRIES` ([docs/declarative-cli.md](docs/declarative-cli.md)). npm and PyPI packages can name a mirror (`Mirror`, `pkg/api/v1alpha1/registries/npm.go`, `pypi.go`), but they are always fetched anonymously.
 - **UI form:** the Add MCP Server form can't register a remote (URL-only) server or environment variables; its YAML view can, since it applies a whole MCPServer document. The Add Agent dialog is a placeholder.
+
+## UI
+
+### 17. UI enhancements and fixes (platform)
+
+Found while checking the Agent Card work (data model step 2) on the k3s cluster with a browser, 2026-12-04.
+
+Approval review:
+
+- **Raw JSON only:** the review dialog prints the held document with `JSON.stringify` (`ui/components/approvals.tsx`). An approver gets no readable summary, and an Agent Card is shown only as JSON.
+- **Kind of change not explained:** the title says only "apply Agent default/card-probe@1.0.0". Nothing says whether approving publishes to the catalog, deploys a workload or deletes something.
+- **No comparison with what exists:** the dialog shows the submitted document, not a diff against the live resource or version, and doesn't warn when the version already exists with different content; a version conflict is now refused before holding, so it doesn't reach the review.
+- **No details for the requester:** My requests rows aren't clickable (`ui/components/approvals.tsx`); a requester can't see the submitted document, who approved or denied it, or the comment, only the status and the result text.
+
+Agents:
+
+- **Card not shown:** the agent detail page's Overview and Technical tabs show the registry's `spec.description` and image, not the Agent Card (name, description, skills, interfaces, security schemes, provider). The card appears only in the Raw tab; the generated client types it as `unknown` (`ui/lib/api/types.gen.ts`).
+- **Image digest not shown:** the digest recorded for a version (`agent_images`: pinned, resolved or unresolved, with the reason) appears neither in the UI nor in the API.
+- **Raw tab repeats the newest version:** before a version is picked, the Raw tab prints the page's grouping object (the newest version plus `tagCount` and `allTags`, which contains the newest version again) instead of one version (`ui/components/agent-detail.tsx`, grouping in `ui/app/page.tsx`).
+- **Workload identity not shown:** an agent's SPIFFE ID, or its Deployment's ID prefix (`deployment_identity_events`), appears neither in the UI nor in the API; it can only be seen in SPIRE, logs or the database.
+
+Deployed:
+
+- **Blank target shown as "latest":** a Deployment whose `targetRef.tag` is empty follows the newest Agent version, but the page shows "latest", not the version that runs (mcp-probe-agent runs 0.1.2).
+
+## Platform and cluster
+
+Findings outside this repository's code: the deployment (control-plane-prod) and the k3s cluster.
+
+### 18. Platform pods restart repeatedly (platform)
+
+Seen on 2026-12-04 (`kubectl get pods -A`). Restart counts since the pods started (most on 2026-11-22), with the last restart of each about 2026-11-30 13:57 UTC, at the same time:
+
+- `spire-server-0`: `spire-controller-manager` 148 (last exit 255, reason Unknown), `spire-server` 6 (last exit 1, Error);
+- `spire-spiffe-oidc-discovery-provider` 85, `spire-agent` 89;
+- `agentgateway` 110, `cnpg-cloudnative-pg` 3695, `metrics-server` 37;
+- `temporal-frontend`, `-history`, `-matching`, `-worker` 22 to 25.
+
+All were Running and Ready on 2026-12-04. The cause isn't known: the host's network move on 2026-11-25 (API and DNS unreachable until k3s moved to `10.200.0.1`) explains some restarts before that date, not the one on 2026-11-30.
+
+### 19. Test objects left on the cluster (test)
+
+Left for later cleanup; registry records are immutable, so removing one means marking it deleted.
+
+- **Agents from the step 2 test:** `default/card-probe` 1.0.0, 1.1.0, 1.2.0, 1.4.0 (1.3.0 already deleted) and `default/http-probe` (`latest`); `default/vid-probe` 1.0.0, 1.1.0 (deleted) and 1.2.0 (2026-12-08).
+- **mcp-probe:** Agent `default/mcp-probe` 0.1.0, 0.1.1, 0.1.2 and Deployment `default/mcp-probe-agent` (blank target, runs 0.1.2).
+- **Approval requests:** `arq_01a23fc4…` (2026-12-04, a writer's changed `card-probe@1.0.0`, approved, ended `failed`) and `arq_01a2556b…` (2026-12-08, `vid-probe@1.2.0`, approved and applied). Nothing to clean up; they stay in the approvals history.
+- **Test rule:** `authzen/platform_e2e_mcp_credentials.rego` in the policy repository (now v13, PR #13), which lets `echo-probe` 1.0.1 and `mcp-probe` 0.1.2 call the test MCP servers. Remove it through the Policies page.
+- **Earlier test objects:** Agent `echo-probe` and its Deployment, the test MCP servers `echo-mcp` 1.0.1 and `echo-mcp-oauth` 1.0.0 with their registry Secrets `echo-static-credential` and `echo-oauth-client`, the `mcp-echo` server (image `tracefort.local/mcp-echo:log-requests`), and Keycloak client `mcp-echo-e2e` (from notes, not checked).
+- **`helloagent-agent`:** the test Deployment in `org-default` crash-loops (1758 restarts): `ValueError: KAGENT_URL environment variable is not set` (its log, 2026-12-04).
+
+### 20. Registry startup: OpenBao check refused; policies rewritten every minute (platform)
+
+- *Platform:* **Startup OpenBao check refused:** after the deploy on 2026-12-08, the registry's one startup check of the OpenBao store failed at 10:10:51 UTC with `dial tcp 10.43.75.124:8200: connect: connection refused`, 0.94 ms after the attempt and one second after the pod started (trace `7ae6ad46…`). OpenBao was Ready and its NetworkPolicy admits the registry. Logins succeeded from 10:11:17 on; the client logs in again on the next call (`pkg/secret/openbao/client.go`), so nothing stayed broken. What refused the connection isn't proven (the k3s journal has no entries for that time; `iptables` needs root).
+- *Platform:* **Policies rewritten every minute:** the registry writes the same OpenBao policy (`mcp-echo-mcp-oauth-…`) every minute (traces 10:52, 10:53 on 2026-12-08). Not investigated.
 
 ## Runtimes
 

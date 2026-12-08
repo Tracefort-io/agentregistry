@@ -106,8 +106,16 @@ func (w *world) getter(_ context.Context, ref v1alpha1.ResourceRef) (v1alpha1.Ob
 func (w *world) agent(namespace, name string, servers ...v1alpha1.ResourceRef) {
 	w.objects[v1alpha1.KindAgent+"/"+namespace+"/"+name] = &v1alpha1.Agent{
 		Metadata: v1alpha1.ObjectMeta{Namespace: namespace, Name: name},
-		Spec:     v1alpha1.AgentSpec{MCPServers: servers},
+		Spec:     v1alpha1.AgentSpec{MCPServers: uses(servers)},
 	}
+}
+
+func uses(refs []v1alpha1.ResourceRef) []v1alpha1.MCPServerUse {
+	out := make([]v1alpha1.MCPServerUse, len(refs))
+	for i, ref := range refs {
+		out[i] = v1alpha1.MCPServerUse{ResourceRef: ref}
+	}
+	return out
 }
 
 func (w *world) server(namespace, name, secret string) {

@@ -39,6 +39,22 @@ func buildRegistryValidator(cfg *config.Config, resolver secret.Resolver) (v1alp
 	return registries.NewDispatcher(trusted, ociCredentials(resolver)), nil
 }
 
+// buildImageDigestResolver returns the resolver of Agent image digests: it
+// reads the public registries the registry allows and the private ones
+// OCI_REGISTRIES trusts, with their credentials. resolver is nil without a
+// secret store.
+func buildImageDigestResolver(cfg *config.Config, resolver secret.Resolver) (registries.ImageDigestResolver, error) {
+	trusted, err := registries.LoadTrustedOCIRegistries(cfg.OCIRegistries, cfg.OCIRegistriesFile)
+	if err != nil {
+		return nil, fmt.Errorf("OCI_REGISTRIES: %w", err)
+	}
+	var credentials registries.OCICredentialsFunc
+	if resolver != nil {
+		credentials = ociCredentials(resolver)
+	}
+	return registries.NewImageDigestResolver(trusted, credentials), nil
+}
+
 // ociCredentials reads a trusted registry's "username" and "password" from
 // its registry Secret, on every check, so rotated credentials take effect at
 // once.

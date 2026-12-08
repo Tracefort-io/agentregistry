@@ -8,9 +8,29 @@ spec:
     # repository:                 # optional: link to source code
     #   url: https://github.com/acme/summarizer
   description: "An agent that summarizes documents"
+  # The A2A Agent Card the agent serves (A2A specification §4.4.1). Its
+  # version is this Agent version's tag. Required for agents that speak A2A.
+  card:
+    name: Summarizer
+    description: Summarizes documents.
+    version: "1.0.0"
+    supportedInterfaces:
+      - url: https://summarizer.example.com/a2a/v1
+        protocolBinding: JSONRPC
+        protocolVersion: "1.0"
+    capabilities:
+      streaming: true
+    defaultInputModes: ["text/plain"]
+    defaultOutputModes: ["text/plain"]
+    skills:
+      - id: summarize
+        name: Summarize
+        description: Summarizes a document into a few sentences.
+        tags: ["summarization"]
   # References to other registry resources -- resolved at deploy time:
   # mcpServers:
   #   - kind: MCPServer
   #     name: acme-fetch        # published via: arctl apply -f mcp.yaml
   #     tag: stable
+  #     tools: ["fetch"]        # optional: the tools the agent needs
   # See full-stack.yaml for a complete example with all dependencies.

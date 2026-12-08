@@ -440,7 +440,7 @@ func TestEncode_RoundTrip_YAML(t *testing.T) {
 		Spec: AgentSpec{
 			Title:      "Round Trip",
 			Source:     &AgentSource{Image: "img:tag"},
-			MCPServers: []ResourceRef{{Kind: KindMCPServer, Name: "mcp1", Tag: "1"}},
+			MCPServers: []MCPServerUse{{ResourceRef: ResourceRef{Kind: KindMCPServer, Name: "mcp1", Tag: "1"}}},
 		},
 	}
 

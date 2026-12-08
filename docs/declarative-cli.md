@@ -16,6 +16,8 @@ arctl apply -f summarizer/agent.yaml
 
 Agents, Models, MCP servers, remote MCP servers, skills, and prompts are taggable artifacts. Set `metadata.tag` to publish a deterministic name you can reference from other manifests; if you omit it, the registry uses the literal `latest` tag.
 
+An Agent that speaks A2A (the default protocol) publishes its A2A Agent Card in `spec.card`, and the card's `version` is the Agent version's identity: `metadata.tag` takes it when omitted and must equal it otherwise. Agent versions can't change: applying the same version again with different content fails (`409`), so publish a change as a new card version. For Agents, `latest` — a reference or `get` without a tag — means the newest version that isn't deleted. See [agent-registry-data-model.md](agent-registry-data-model.md).
+
 Runtimes and Deployments are mutable control-plane objects. They use public namespace/name identity, not tags or versions.
 
 ```bash

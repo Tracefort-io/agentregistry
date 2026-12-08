@@ -23,7 +23,7 @@ Notation: **R** = required, **O** = optional.
 3. **Every record belongs to an organization.** The tenant is a Keycloak Organization; PostgreSQL row-level security keeps each organization's records apart.
 4. **OPA decides access.** Who may see, publish, deploy or call anything is a Rego decision in the AuthZEN PDP. The model holds the attributes OPA needs and never encodes an access decision itself.
 5. **Registry facts are kept apart from publisher claims.** An Agent Card, a `server.json` and an SBOM are what their publishers or tools say; tool definitions are what an MCP server says. What the registry adds — owner, publication time, status, signature checks, observations — is recorded separately and never written into those documents.
-6. **Documents are kept as received.** Each published document is stored exactly as received, beside its parsed parts. The parsed parts serve validation and search; the original serves signatures, digests and faithful re-serving.
+6. **Documents are kept as published.** Each published document is stored as the publisher's document carries it, beside its parsed parts, and is never rebuilt from them. The parsed parts serve validation and search; the stored document serves signatures, digests and faithful re-serving. A document that arrives inside a registry resource (an Agent Card in an `Agent`, sent as YAML or JSON) is stored as that resource carries it, as compact JSON: it keeps every field, value and the fields' presence, but not the publisher's original bytes, which the registry never receives. Signatures are unaffected, because they are computed over a canonical form (JCS, RFC 8785) that ignores formatting and key order (A2A specification §8.4.1).
 
 ## 2. Agent
 
@@ -46,12 +46,12 @@ One published Agent Card. A2A's curated-registry discovery has servers "publish 
 | Attribute | Source | | Notes |
 |---|---|---|---|
 | version | card `version` | R | Unique within the agent. It is the version's identity: a registry tag, if kept, must equal it |
-| card document | (publisher) | R | The Agent Card exactly as published |
-| container image digest | (publisher) | O | The OCI manifest digest the version runs, `sha256:…` (section 6) |
+| card document | (publisher) | R | The Agent Card as published in the `Agent` document (principle 6) |
+| container image digest | (registry) | O | The OCI manifest digest the version's image reference names, `sha256:…` (section 6): taken from a reference pinned by digest, otherwise resolved from the image's registry. When neither is possible the version is published anyway, recorded as unresolved with the reason, and can't have SBOMs |
 | published at | (registry) | R | Set once, by the registry |
 | published by | (registry) | R | Identity of the publisher |
 
-**The card document is stored exactly as published.** Signatures are computed over a canonical form that depends on which optional fields were explicitly set (specification §8.4.1, §5.7). A card rebuilt from parsed fields could drop explicitly set fields that hold default values and no longer match its signatures. The structured parts below are a parsed view of the same document, for validation and search; both are immutable, so they can't drift apart.
+**The card document is stored as published, never rebuilt from its parts.** Signatures are computed over a canonical form that depends on which optional fields were explicitly set (specification §8.4.1, §5.7). A card rebuilt from parsed fields could drop explicitly set fields that hold default values and no longer match its signatures. The structured parts below are a parsed view of the same document, for validation and search; both are immutable, so they can't drift apart.
 
 Card attributes (from `AgentCard`, `AgentProvider`, `AgentCapabilities`):
 
@@ -469,7 +469,7 @@ Agreed on 2026-12-02. It maps the logical model onto the registry's existing sto
 | Resource | Change |
 |---|---|
 | `Agent` | `spec.card`: the Agent Card as published. Required for new versions whose `spec.source.protocol` is A2A (the default); A2A servers "MUST make an Agent Card available" (specification §8.1). |
-| `Agent` | The registry resolves `spec.source.image` to its manifest digest at publish time and records it with the version. |
+| `Agent` | After an Agent version is written, the registry records the manifest digest its `spec.source.image` names: pinned in the reference, or resolved from an allowed public registry or a trusted one (`OCI_REGISTRIES`), with that registry's credentials. Otherwise it records the image as unresolved, with the reason. |
 | `Agent` | `spec.mcpServers[].tools`: optional tool names (section 7.4). The entry stays a `ResourceRef` plus this field, so existing documents remain valid. |
 | `MCPServer` | `spec.serverJson`: the `server.json` as published. Required for new versions. Registry configuration (credential, launch settings) stays beside it in the spec. |
 | `Agent`, `MCPServer` | Version identity (decision "Version and tag"): the tag must equal the card's or `server.json`'s `version`; an omitted tag takes it. Re-applying a version with different content is refused. `latest` means the newest version that isn't deleted, not a literal tag. Other kinds are unchanged. |
@@ -483,7 +483,7 @@ Existing versions are kept as they are, because versions are immutable; the rule
 
 | Migration | Tables |
 |---|---|
-| Agent cards | `agent_cards` (one per agent version: document bytes and SHA-256, parsed card attributes); `agent_card_interfaces`, `agent_card_skills`, `agent_card_extensions`, `agent_card_security_schemes` (a check allows exactly one type's attributes), `agent_card_oauth_flows` (exactly one flow per OAuth 2.0 scheme), `agent_card_security_requirements` with their scheme entries (each names a scheme declared on the same card), `agent_card_signatures` |
+| Agent cards | `agent_cards` (one per agent version: document bytes and SHA-256, parsed card attributes); `agent_card_interfaces`, `agent_card_skills`, `agent_card_extensions`, `agent_card_security_schemes` (a check allows exactly one type's attributes), `agent_card_oauth_flows` (exactly one flow per OAuth 2.0 scheme), `agent_card_security_requirements` with their scheme entries (each names a scheme declared on the same card), `agent_card_signatures`; `agent_images` (each agent version's image digest and how it was obtained) |
 | Card trust | `trusted_keys` (per organization), `trusted_key_revocations`, `signature_checks` |
 | MCP server documents | `mcp_server_documents` (one per MCP server version: document bytes and SHA-256, parsed attributes); `mcp_server_icons`, `mcp_server_packages`, `mcp_server_remotes`, `mcp_server_inputs` (secret values are never stored) |
 | Tool observations | `tool_observations`, `observed_tools` |

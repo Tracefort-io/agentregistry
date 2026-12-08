@@ -52,6 +52,8 @@ metadata:
   namespace: default
   name: alice
 spec:
+  source:
+    protocol: HTTP
   title: Alice
   mcpServers:
     - kind: MCPServer
@@ -89,7 +91,7 @@ func TestRegisterApply_NamespaceSelection(t *testing.T) {
 		if namespace != "" {
 			doc += "  namespace: " + namespace + "\n"
 		}
-		return doc + "  name: alice\nspec:\n  title: Alice\n"
+		return doc + "  name: alice\nspec:\n  source:\n    protocol: HTTP\n  title: Alice\n"
 	}
 
 	tests := []struct {
@@ -181,6 +183,8 @@ metadata:
   namespace: default
   name: good
 spec:
+  source:
+    protocol: HTTP
   title: Good
 ---
 apiVersion: ar.dev/v1alpha1
@@ -234,6 +238,8 @@ metadata:
   namespace: default
   name: staged-agent
 spec:
+  source:
+    protocol: HTTP
   title: Staged Agent
 `)
 	resp := api.Post("/v0/apply", "Content-Type: application/yaml", strings.NewReader(string(yaml)))
@@ -332,7 +338,7 @@ func TestApplyObject_ReusesProductionApplyPath(t *testing.T) {
 			Name:      "replayed-agent",
 			Tag:       "stable",
 		},
-		Spec: v1alpha1.AgentSpec{Title: "Replayed Agent"},
+		Spec: v1alpha1.AgentSpec{Source: &v1alpha1.AgentSource{Protocol: new(v1alpha1.AgentProtocolHTTP)}, Title: "Replayed Agent"},
 	}
 	res := resource.ApplyObject(t.Context(), resource.ApplyConfig{
 		Stores: map[string]*v1alpha1store.Store{
@@ -351,7 +357,7 @@ func TestApplyObject_CompensatesPrepareWhenAdmissionFails(t *testing.T) {
 	obj := &v1alpha1.Agent{
 		TypeMeta: v1alpha1.TypeMeta{APIVersion: v1alpha1.GroupVersion, Kind: v1alpha1.KindAgent},
 		Metadata: v1alpha1.ObjectMeta{Namespace: "default", Name: "failed-agent", Tag: "latest"},
-		Spec:     v1alpha1.AgentSpec{Title: "Failed Agent"},
+		Spec:     v1alpha1.AgentSpec{Source: &v1alpha1.AgentSource{Protocol: new(v1alpha1.AgentProtocolHTTP)}, Title: "Failed Agent"},
 	}
 	compensated := false
 	res := resource.ApplyObject(t.Context(), resource.ApplyConfig{

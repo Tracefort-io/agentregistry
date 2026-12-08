@@ -58,7 +58,7 @@ func NewStores(pool *pgxpool.Pool, schemas *pkgdb.SchemaRegistry) map[string]*St
 			}
 			continue
 		}
-		out[kind] = NewStore(pool, ossSchema, table)
+		out[kind] = NewStore(pool, ossSchema, table, taggedOptions(kind, ossSchema)...)
 	}
 	for kind := range builtInKinds {
 		if _, ok := out[kind]; !ok {
@@ -66,6 +66,21 @@ func NewStores(pool *pgxpool.Pool, schemas *pkgdb.SchemaRegistry) map[string]*St
 		}
 	}
 	return out
+}
+
+// taggedOptions are a tagged kind's storage options. An Agent version is
+// identified by its Agent Card's version, so its versions are immutable,
+// "latest" is the newest version, and its card is stored with it
+// (docs/agent-registry-data-model.md, section 11).
+func taggedOptions(kind string, schema pkgdb.Schema) []StoreOption {
+	if kind != v1alpha1.KindAgent {
+		return nil
+	}
+	return []StoreOption{
+		WithImmutableVersions(),
+		WithDerivedLatest(),
+		WithVersionParts(NewAgentCardWriter(schema)),
+	}
 }
 
 func storeTableNameFromDescriptor(descriptor v1alpha1.KindDescriptor) string {

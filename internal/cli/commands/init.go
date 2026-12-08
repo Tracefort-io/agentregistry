@@ -605,7 +605,9 @@ func writeDeclarativeAgentYAML(projectDir, name, image, description string, mcps
 		},
 	}
 
-	agent.Spec.MCPServers = append(agent.Spec.MCPServers, mcps...)
+	for _, ref := range mcps {
+		agent.Spec.MCPServers = append(agent.Spec.MCPServers, v1alpha1.MCPServerUse{ResourceRef: ref})
+	}
 
 	b, err := yaml.Marshal(agent)
 	if err != nil {

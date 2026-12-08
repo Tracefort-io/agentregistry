@@ -2,10 +2,19 @@ package v1alpha1
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
 
 	"k8s.io/utils/ptr"
+
+	"github.com/agentregistry-dev/agentregistry/pkg/a2a/card"
 )
+
+// mcpToolNameRegex is the MCP specification's guidance for tool names:
+// 1–128 characters of ASCII letters, digits, underscore, hyphen and dot
+// (MCP 2025-11-25 and 2026-07-28, Tools, "Tool Names").
+var mcpToolNameRegex = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 // Validate runs structural validation on the Agent envelope: ObjectMeta
 // format + Spec-level rules. No network I/O; ref existence is covered by
@@ -29,7 +38,7 @@ func (a *Agent) ResolveRefs(ctx context.Context, resolver ResolverFunc) error {
 	}
 	var errs FieldErrors
 	ns := a.Metadata.Namespace
-	errs = append(errs, resolveResourceRefs(ctx, resolver, ns, "spec.mcpServers", a.Spec.MCPServers, KindMCPServer)...)
+	errs = append(errs, resolveResourceRefs(ctx, resolver, ns, "spec.mcpServers", a.Spec.MCPServerRefs(), KindMCPServer)...)
 	errs = append(errs, resolveResourceRefs(ctx, resolver, ns, "spec.plugins", a.Spec.Plugins, KindPlugin)...)
 	errs = append(errs, resolveResourceRefs(ctx, resolver, ns, "spec.skills", a.Spec.Skills, KindSkill)...)
 	if a.Spec.Instructions != nil {
@@ -77,10 +86,29 @@ func validateAgentSpec(s *AgentSpec) FieldErrors {
 		}
 	}
 
+	errs = append(errs, validateAgentCard(s)...)
+
 	// Composition refs default their Kind IN PLACE — the deploy-time resolver
 	// does no defaulting, so the persisted ref must carry the kind. MCPServers
 	// are available to any MCP-capable runtime.
-	errs = append(errs, validateResourceRefs("spec.mcpServers", s.MCPServers, KindMCPServer)...)
+	mcpRefs := s.MCPServerRefs()
+	errs = append(errs, validateResourceRefs("spec.mcpServers", mcpRefs, KindMCPServer)...)
+	for i := range mcpRefs {
+		s.MCPServers[i].ResourceRef = mcpRefs[i]
+	}
+	for i := range s.MCPServers {
+		seen := make(map[string]bool, len(s.MCPServers[i].Tools))
+		for j, tool := range s.MCPServers[i].Tools {
+			toolPath := fmt.Sprintf("spec.mcpServers[%d].tools[%d]", i, j)
+			switch {
+			case !mcpToolNameRegex.MatchString(tool):
+				errs.Append(toolPath, fmt.Errorf("%w: must match %s", ErrInvalidFormat, mcpToolNameRegex.String()))
+			case seen[tool]:
+				errs.Append(toolPath, fmt.Errorf("%w: %q is listed twice", ErrInvalidFormat, tool))
+			}
+			seen[tool] = true
+		}
+	}
 	errs = append(errs, validateResourceRefs("spec.plugins", s.Plugins, KindPlugin)...)
 	errs = append(errs, validateResourceRefs("spec.skills", s.Skills, KindSkill)...)
 	if s.Instructions != nil {
@@ -90,6 +118,39 @@ func validateAgentSpec(s *AgentSpec) FieldErrors {
 		errs = append(errs, validateResourceRefs("spec.instructions", []ResourceRef{*s.Instructions}, KindPrompt)...)
 	}
 
+	return errs
+}
+
+// validateAgentCard checks the Agent Card against the A2A protocol
+// definition (pkg/a2a/card). A card is required when the agent speaks A2A,
+// and its version must be usable as the version's tag.
+func validateAgentCard(s *AgentSpec) FieldErrors {
+	var errs FieldErrors
+	if len(s.Card) == 0 {
+		if s.SpeaksA2A() {
+			errs.Append("spec.card", fmt.Errorf("%w: an agent that speaks A2A must publish its Agent Card", ErrRequiredField))
+		}
+		return errs
+	}
+	decoded, err := card.Validate(s.Card)
+	if err != nil {
+		var invalid *card.InvalidError
+		if !errors.As(err, &invalid) {
+			errs.Append("spec.card", fmt.Errorf("%w: %v", ErrInvalidFormat, err))
+			return errs
+		}
+		for _, v := range invalid.Violations {
+			path := "spec.card"
+			if v.Path != "" {
+				path += "." + v.Path
+			}
+			errs.Append(path, fmt.Errorf("%w: %s", ErrInvalidFormat, v.Message))
+		}
+		return errs
+	}
+	if !tagRegex.MatchString(decoded.GetVersion()) {
+		errs.Append("spec.card.version", fmt.Errorf("%w: the version identifies the agent version and must match %s", ErrInvalidTag, tagRegex.String()))
+	}
 	return errs
 }
 

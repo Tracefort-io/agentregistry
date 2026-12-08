@@ -65,7 +65,13 @@ type applyError struct {
 	// TagDeleted marks an apply to a tag whose version was deleted, which
 	// versions' immutability refuses (409).
 	TagDeleted bool
-	NotFound   bool
+	// VersionImmutable marks an apply that would change an existing version
+	// of a kind whose versions are immutable (409).
+	VersionImmutable bool
+	// Tag is the version a TagDeleted or VersionImmutable refusal concerns,
+	// for its message.
+	Tag      string
+	NotFound bool
 	// Referenced marks a delete refused because other objects still use
 	// the object (a Runtime with Deployments), which is a conflict (409).
 	Referenced bool
@@ -126,9 +132,26 @@ func applyPipeline(
 		obj.SetMetadata(*meta)
 	}
 
-	if v1alpha1.IsTaggedArtifactKind(kind) && meta.Tag == "" {
-		meta.Tag = v1alpha1store.DefaultTag()
-		obj.SetMetadata(*meta)
+	// A kind whose document carries its version (an Agent's card) is
+	// identified by that version: the tag takes it when omitted and must
+	// equal it otherwise. Other tagged kinds default to the "latest" tag.
+	if v1alpha1.IsTaggedArtifactKind(kind) {
+		version, versioned := "", false
+		if sv, ok := obj.(v1alpha1.SpecVersioned); ok {
+			version, versioned = sv.SpecVersion()
+		}
+		switch {
+		case versioned && meta.Tag == "":
+			meta.Tag = version
+			obj.SetMetadata(*meta)
+		case versioned && meta.Tag != version:
+			return types.AdmissionResult{}, &applyError{Stage: stageValidation, Err: fmt.Errorf(
+				"%w: metadata.tag %q must equal the version %q its document declares, or be omitted",
+				v1alpha1.ErrInvalidTag, meta.Tag, version)}
+		case meta.Tag == "":
+			meta.Tag = v1alpha1store.DefaultTag()
+			obj.SetMetadata(*meta)
+		}
 	}
 
 	if opts.Authorize != nil {
@@ -152,6 +175,14 @@ func applyPipeline(
 
 	if ae := checkObject(ctx, obj, opts.Resolver, opts.RegistryValidator); ae != nil {
 		return types.AdmissionResult{}, ae
+	}
+
+	// A change to an immutable version is refused here, before the write,
+	// so a dry run reports it too; the store still refuses it at write time.
+	if store != nil {
+		if ae := refuseVersionConflict(ctx, store, obj); ae != nil {
+			return types.AdmissionResult{}, ae
+		}
 	}
 
 	if agent, ok := obj.(*v1alpha1.Agent); ok && agent.Spec.HasLegacyModelConfiguration() {
@@ -256,10 +287,12 @@ func ProductionAdmission(ctx context.Context, in types.AdmissionInput) (types.Ad
 	up, err := store.Upsert(ctx, in.Object, upsertOpts)
 	if err != nil {
 		return types.AdmissionResult{}, &applyError{
-			Stage:       stageUpsert,
-			Err:         err,
-			Terminating: errors.Is(err, v1alpha1store.ErrTerminating),
-			TagDeleted:  errors.Is(err, v1alpha1store.ErrTagDeleted),
+			Stage:            stageUpsert,
+			Err:              err,
+			Terminating:      errors.Is(err, v1alpha1store.ErrTerminating),
+			TagDeleted:       errors.Is(err, v1alpha1store.ErrTagDeleted),
+			VersionImmutable: errors.Is(err, v1alpha1store.ErrVersionImmutable),
+			Tag:              in.Tag,
 		}
 	}
 
@@ -456,7 +489,22 @@ func refuseDeletedTag(ctx context.Context, store *v1alpha1store.Store, meta v1al
 		return &applyError{Stage: stageUpsert, Err: err}
 	}
 	if deleted {
-		return &applyError{Stage: stageUpsert, Err: v1alpha1store.ErrTagDeleted, TagDeleted: true}
+		return &applyError{Stage: stageUpsert, Err: v1alpha1store.ErrTagDeleted, TagDeleted: true, Tag: meta.Tag}
 	}
 	return nil
+}
+
+// refuseVersionConflict refuses obj when it would change an existing version
+// of a kind whose versions are immutable. It runs after validation, on the
+// object as it would be written, so its content hash matches the store's.
+func refuseVersionConflict(ctx context.Context, store *v1alpha1store.Store, obj v1alpha1.Object) *applyError {
+	err := store.VersionConflict(ctx, obj)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, v1alpha1store.ErrVersionImmutable):
+		return &applyError{Stage: stageUpsert, Err: err, VersionImmutable: true, Tag: obj.GetMetadata().Tag}
+	default:
+		return &applyError{Stage: stageUpsert, Err: err}
+	}
 }

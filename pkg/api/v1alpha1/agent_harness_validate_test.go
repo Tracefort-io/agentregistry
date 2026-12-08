@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/agentregistry-dev/agentregistry/pkg/a2a/card/cardtest"
 )
 
 func TestAgentHarnessValidate(t *testing.T) {
@@ -57,6 +59,7 @@ func TestAgentHarnessValidate(t *testing.T) {
 				Metadata: meta,
 				Spec:     tt.spec,
 			}
+			a.Spec.Card = cardtest.Minimal("v1")
 			err := a.Validate()
 			if tt.wantErr == "" {
 				if err != nil {
@@ -80,10 +83,11 @@ func TestCompositionRefKindDefaultingPersists(t *testing.T) {
 		TypeMeta: TypeMeta{APIVersion: GroupVersion, Kind: KindAgent},
 		Metadata: ObjectMeta{Namespace: "default", Name: "my-agent", Tag: "v1"},
 		Spec: AgentSpec{
-			Plugins:      []ResourceRef{{Name: "plugin-a"}}, // empty Kind
-			Skills:       []ResourceRef{{Name: "skill-a"}},  // empty Kind
-			Instructions: &ResourceRef{Name: "instr-a"},     // empty Kind
-			MCPServers:   []ResourceRef{{Name: "top-mcp"}},  // empty Kind
+			Plugins:      []ResourceRef{{Name: "plugin-a"}},                           // empty Kind
+			Skills:       []ResourceRef{{Name: "skill-a"}},                            // empty Kind
+			Instructions: &ResourceRef{Name: "instr-a"},                               // empty Kind
+			MCPServers:   []MCPServerUse{{ResourceRef: ResourceRef{Name: "top-mcp"}}}, // empty Kind
+			Card:         cardtest.Minimal("v1"),
 		},
 	}
 	if err := a.Validate(); err != nil {

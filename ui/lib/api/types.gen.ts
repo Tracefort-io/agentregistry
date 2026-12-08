@@ -18,10 +18,11 @@ export type AgentSource = {
 };
 
 export type AgentSpec = {
+    card?: unknown;
     description?: string;
     iconUrl?: string;
     instructions?: ResourceRef;
-    mcpServers?: Array<ResourceRef> | null;
+    mcpServers?: Array<McpServerUse> | null;
     /**
      * @deprecated
      */
@@ -448,6 +449,14 @@ export type McpServerSpec = {
     remote?: McpRemote;
     source?: McpServerSource;
     title?: string;
+};
+
+export type McpServerUse = {
+    kind: string;
+    name: string;
+    namespace?: string;
+    tag?: string;
+    tools?: Array<string> | null;
 };
 
 export type McpServersField = {

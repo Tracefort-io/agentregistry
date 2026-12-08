@@ -99,6 +99,7 @@ metadata:
 spec:
   title: Alice
   source:
+    protocol: HTTP
     image: ghcr.io/example/alice:1.0.0
 `
 	res := applyAgentYAML(t, api, createYAML)
@@ -160,6 +161,7 @@ metadata:
 spec:
   title: Alice v2
   source:
+    protocol: HTTP
     image: ghcr.io/example/alice:1.0.0
 `
 	res = applyAgentYAML(t, api, updateYAML)
@@ -355,6 +357,8 @@ metadata:
   namespace: team-a
   name: shared
 spec:
+  source:
+    protocol: HTTP
   title: A's
 `
 	teamB := `apiVersion: ar.dev/v1alpha1
@@ -363,6 +367,8 @@ metadata:
   namespace: team-b
   name: shared
 spec:
+  source:
+    protocol: HTTP
   title: B's
 `
 	resA := applyAgentYAML(t, api, teamA)
@@ -413,6 +419,8 @@ metadata:
   namespace: default
   name: %s
 spec:
+  source:
+    protocol: HTTP
   title: %s
 `, name, name)
 		res := applyAgentYAML(t, api, yaml)
@@ -715,6 +723,8 @@ metadata:
   namespace: default
   name: dangling
 spec:
+  source:
+    protocol: HTTP
   mcpServers:
     - kind: MCPServer
       name: tools
@@ -751,6 +761,8 @@ metadata:
   namespace: default
   name: soft
 spec:
+  source:
+    protocol: HTTP
   title: Soft
 `
 	res := applyAgentYAML(t, api, createYAML)
@@ -828,6 +840,8 @@ metadata:
   namespace: default
   name: halfapplied
 spec:
+  source:
+    protocol: HTTP
   title: Half
 `
 

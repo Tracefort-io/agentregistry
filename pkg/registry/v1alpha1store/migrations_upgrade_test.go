@@ -174,3 +174,45 @@ func TestRemoveLocalRuntimeSeedMigrationPreservesModifiedSeed(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "value", modifiedLocal.Metadata.Annotations["keep"])
 }
+
+func TestAgentCardsMigrationUpgradeAndRollback(t *testing.T) {
+	pool, dsn := NewTestPoolWithDSN(t, adminDSN())
+	ctx := context.Background()
+
+	migrator, err := NewOSSMigrator(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = migrator.Close()
+	})
+	require.NoError(t, migrator.Migrate(21))
+
+	// An Agent version from before cards existed stays as it is.
+	_, err = pool.Exec(ctx, `INSERT INTO agents (namespace, name, tag, spec, content_hash) VALUES ('default', 'old', 'latest', '{}', repeat('0', 64))`)
+	require.NoError(t, err)
+
+	exists := func(relation string) bool {
+		var found bool
+		require.NoError(t, pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, relation).Scan(&found))
+		return found
+	}
+	tables := []string{
+		"agent_cards", "agent_card_interfaces", "agent_card_skills", "agent_card_extensions",
+		"agent_card_security_schemes", "agent_card_oauth_flows", "agent_card_security_requirements",
+		"agent_card_security_requirement_entries", "agent_card_signatures", "agent_images", "agents_uid_key",
+	}
+
+	require.NoError(t, migrator.Migrate(22))
+	for _, table := range tables {
+		require.True(t, exists(table), table)
+	}
+	var n int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM agents WHERE name = 'old'`).Scan(&n))
+	require.Equal(t, 1, n)
+
+	require.NoError(t, migrator.Migrate(21))
+	for _, table := range tables {
+		require.False(t, exists(table), table)
+	}
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM agents WHERE name = 'old'`).Scan(&n))
+	require.Equal(t, 1, n)
+}

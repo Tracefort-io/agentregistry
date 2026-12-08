@@ -34,6 +34,7 @@ components:
     AgentSpec:
       additionalProperties: false
       properties:
+        card: {}
         description:
           type: string
         iconUrl:
@@ -42,7 +43,7 @@ components:
           $ref: '#/components/schemas/ResourceRef'
         mcpServers:
           items:
-            $ref: '#/components/schemas/ResourceRef'
+            $ref: '#/components/schemas/MCPServerUse'
           type:
           - array
           - "null"
@@ -912,6 +913,27 @@ components:
           $ref: '#/components/schemas/MCPServerSource'
         title:
           type: string
+      type: object
+    MCPServerUse:
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+        name:
+          type: string
+        namespace:
+          type: string
+        tag:
+          type: string
+        tools:
+          items:
+            type: string
+          type:
+          - array
+          - "null"
+      required:
+      - kind
+      - name
       type: object
     MCPServersField:
       additionalProperties: false

@@ -1,5 +1,7 @@
 package v1alpha1
 
+import "encoding/json"
+
 // Agent is the typed envelope for kind=Agent resources.
 type Agent struct {
 	TypeMeta `json:",inline" yaml:",inline"`
@@ -39,16 +41,67 @@ type AgentSpec struct {
 	// Source declares the runnable agent container and its protocol.
 	Source *AgentSource `json:"source,omitempty" yaml:"source,omitempty"`
 
+	// Card is the agent's A2A Agent Card as published (the AgentCard message
+	// of the A2A protocol, in its JSON form). Required when the agent speaks
+	// A2A, the default protocol: A2A servers "MUST make an Agent Card
+	// available" (A2A specification §8.1). Its version is the Agent
+	// version's identity: metadata.tag must equal it, and takes it when
+	// omitted.
+	Card json.RawMessage `json:"card,omitempty" yaml:"card,omitempty"`
+
 	// Composition — top-level, harness-agnostic references to what the agent
 	// is assembled from. The selected Deployment harness materializes what it
 	// supports and drops-with-warning the rest (capability matrix). MCPServers
 	// flow to harness runtimes and remain available to any other runtime that
 	// supports MCP. Each ref's Kind defaults to the field's resource kind; empty
 	// Tag means "resolve latest at reference time".
-	Plugins      []ResourceRef `json:"plugins,omitempty" yaml:"plugins,omitempty"`
-	Skills       []ResourceRef `json:"skills,omitempty" yaml:"skills,omitempty"`
-	Instructions *ResourceRef  `json:"instructions,omitempty" yaml:"instructions,omitempty"`
-	MCPServers   []ResourceRef `json:"mcpServers,omitempty" yaml:"mcpServers,omitempty"`
+	Plugins      []ResourceRef  `json:"plugins,omitempty" yaml:"plugins,omitempty"`
+	Skills       []ResourceRef  `json:"skills,omitempty" yaml:"skills,omitempty"`
+	Instructions *ResourceRef   `json:"instructions,omitempty" yaml:"instructions,omitempty"`
+	MCPServers   []MCPServerUse `json:"mcpServers,omitempty" yaml:"mcpServers,omitempty"`
+}
+
+// MCPServerUse is an MCP server an agent uses: the reference, and optionally
+// the names of the tools it needs from that server. Tools are declared, not
+// granted; whether the agent may call a tool is a policy decision.
+type MCPServerUse struct {
+	ResourceRef `json:",inline" yaml:",inline"`
+
+	// Tools are the names of the MCP tools the agent needs from this server.
+	// Empty means not declared.
+	Tools []string `json:"tools,omitempty" yaml:"tools,omitempty"`
+}
+
+// MCPServerRefs returns the references of the MCP servers the agent uses.
+func (s AgentSpec) MCPServerRefs() []ResourceRef {
+	if len(s.MCPServers) == 0 {
+		return nil
+	}
+	refs := make([]ResourceRef, len(s.MCPServers))
+	for i, use := range s.MCPServers {
+		refs[i] = use.ResourceRef
+	}
+	return refs
+}
+
+// SpecVersion returns the Agent Card's version, which identifies the Agent
+// version; ok is false when there is no card or it has no version.
+func (a *Agent) SpecVersion() (version string, ok bool) {
+	if len(a.Spec.Card) == 0 {
+		return "", false
+	}
+	var card struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(a.Spec.Card, &card); err != nil {
+		return "", false
+	}
+	return card.Version, card.Version != ""
+}
+
+// SpeaksA2A reports whether the agent speaks A2A, the default protocol.
+func (s AgentSpec) SpeaksA2A() bool {
+	return s.Source == nil || s.Source.Protocol == nil || *s.Source.Protocol == AgentProtocolA2A
 }
 
 // HasLegacyModelConfiguration reports whether an Agent still carries the

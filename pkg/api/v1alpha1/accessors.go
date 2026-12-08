@@ -63,6 +63,14 @@ type RegistryValidatable interface {
 	ValidateRegistries(ctx context.Context, v RegistryValidatorFunc) error
 }
 
+// SpecVersioned is implemented by tagged kinds whose version identity comes
+// from their own document: an Agent's is its Agent Card's version. For such
+// a kind the tag must equal the version, and takes it when omitted. ok is
+// false when the document carries no version.
+type SpecVersioned interface {
+	SpecVersion() (version string, ok bool)
+}
+
 // ValidateObject runs structural validation when obj opts into it.
 func ValidateObject(obj Object) error {
 	if v, ok := any(obj).(StructuralValidator); ok {

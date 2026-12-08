@@ -264,7 +264,7 @@ func defaultApplyDependencies(ctx context.Context, in ApplyInput) ([]v1alpha1.Ob
 	if !ok || agent == nil {
 		return deps, nil
 	}
-	deps, err = appendResolvedRefs(ctx, deps, in.Getter, agent.Metadata.NamespaceOrDefault(), agent.Spec.MCPServers, v1alpha1.KindMCPServer, "target spec.mcpServers")
+	deps, err = appendResolvedRefs(ctx, deps, in.Getter, agent.Metadata.NamespaceOrDefault(), agent.Spec.MCPServerRefs(), v1alpha1.KindMCPServer, "target spec.mcpServers")
 	if err != nil {
 		return nil, err
 	}
