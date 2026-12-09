@@ -20,12 +20,16 @@ func init() {
 // inline runtime configuration. To deploy an agent with a specific MCP server
 // wired in, define a top-level MCPServer resource and reference it here.
 type AgentSpec struct {
-	// Core fields.
+	// Title and Description are the display title and description of an
+	// agent without an Agent Card. An agent with a card takes them from the
+	// card's name and description and must leave these empty.
 	Title       string `json:"title,omitempty" yaml:"title,omitempty"`
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 
-	// IconURL is the image a catalog UI shows for this agent. Either an
-	// absolute https:// URL or a root-relative path served by the UI.
+	// IconURL is the image a catalog UI shows for an agent without an Agent
+	// Card. Either an absolute https:// URL or a root-relative path served
+	// by the UI. An agent with a card takes it from the card's iconUrl and
+	// must leave this empty.
 	IconURL string `json:"iconUrl,omitempty" yaml:"iconUrl,omitempty"`
 
 	// ModelProvider and ModelName are retained for one release so existing

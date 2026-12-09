@@ -56,8 +56,8 @@ metadata:
 spec:
   source:
     image: ghcr.io/acme/summarizer:v1.0.0
-  description: "An agent that summarizes documents"
-  # The A2A Agent Card the agent serves; its version is this Agent version's tag.
+  # The A2A Agent Card the agent serves; its version is this Agent version's
+  # tag, and its name, description and iconUrl are the agent's.
   card:
     name: Summarizer
     description: Summarizes documents.

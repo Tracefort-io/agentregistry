@@ -92,8 +92,7 @@ func TestAgentValidate_OK(t *testing.T) {
 		TypeMeta: TypeMeta{APIVersion: GroupVersion, Kind: KindAgent},
 		Metadata: ObjectMeta{Namespace: "default", Name: "alice"},
 		Spec: AgentSpec{
-			Title: "Alice",
-			Card:  cardtest.Minimal("1.0.0"),
+			Card: cardtest.Minimal("1.0.0"),
 			MCPServers: []MCPServerUse{
 				{ResourceRef: ResourceRef{Kind: KindMCPServer, Name: "tools", Tag: "v1"}},
 			},
@@ -189,7 +188,9 @@ func TestAgentValidate_IconURL(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &Agent{
 				Metadata: ObjectMeta{Namespace: "default", Name: "a"},
-				Spec:     AgentSpec{IconURL: tc.iconURL, Card: cardtest.Minimal("1.0.0")},
+				// An agent without a card, which is the only kind that may set
+				// spec.iconUrl.
+				Spec: AgentSpec{IconURL: tc.iconURL, Source: &AgentSource{Protocol: new(AgentProtocolHTTP)}},
 			}
 			err := a.Validate()
 			if !tc.wantErr {
@@ -197,6 +198,39 @@ func TestAgentValidate_IconURL(t *testing.T) {
 				return
 			}
 			require.Contains(t, failedFields(t, err), "spec.iconUrl")
+		})
+	}
+}
+
+// An agent with an Agent Card takes its title, description and icon from
+// the card; the registry's own fields for them are only for agents without
+// one (decision "Duplicated fields").
+func TestAgentValidate_CardOwnsDisplayFields(t *testing.T) {
+	tests := []struct {
+		name      string
+		spec      AgentSpec
+		wantField string
+	}{
+		{name: "card and title", spec: AgentSpec{Title: "Alice", Card: cardtest.Minimal("1.0.0")}, wantField: "spec.title"},
+		{name: "card and description", spec: AgentSpec{Description: "Summarizes.", Card: cardtest.Minimal("1.0.0")}, wantField: "spec.description"},
+		{name: "card and icon", spec: AgentSpec{IconURL: "https://example.com/icon.svg", Card: cardtest.Minimal("1.0.0")}, wantField: "spec.iconUrl"},
+		{name: "card alone", spec: AgentSpec{Card: cardtest.Minimal("1.0.0")}},
+		{name: "no card, all three", spec: AgentSpec{
+			Title: "Alice", Description: "Summarizes.", IconURL: "https://example.com/icon.svg",
+			Source: &AgentSource{Protocol: new(AgentProtocolHTTP)},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := &Agent{Metadata: ObjectMeta{Namespace: "default", Name: "a"}, Spec: tt.spec}
+			err := a.Validate()
+			if tt.wantField == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			require.Contains(t, failedFields(t, err), tt.wantField)
+			require.Contains(t, err.Error(), "an agent with an Agent Card takes its")
 		})
 	}
 }

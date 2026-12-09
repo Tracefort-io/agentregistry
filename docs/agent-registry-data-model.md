@@ -469,6 +469,7 @@ Agreed on 2026-12-02. It maps the logical model onto the registry's existing sto
 | Resource | Change |
 |---|---|
 | `Agent` | `spec.card`: the Agent Card as published. Required for new versions whose `spec.source.protocol` is A2A (the default); A2A servers "MUST make an Agent Card available" (specification §8.1). |
+| `Agent` | Decision "Duplicated fields": an Agent with `spec.card` takes its display title, description and icon from the card's `name`, `description` and `iconUrl`, so `spec.title`, `spec.description` and `spec.iconUrl` must be empty for new versions; they remain for Agents without a card. |
 | `Agent` | After an Agent version is written, the registry records the manifest digest its `spec.source.image` names: pinned in the reference, or resolved from an allowed public registry or a trusted one (`OCI_REGISTRIES`), with that registry's credentials. Otherwise it records the image as unresolved, with the reason. |
 | `Agent` | `spec.mcpServers[].tools`: optional tool names (section 7.4). The entry stays a `ResourceRef` plus this field, so existing documents remain valid. |
 | `MCPServer` | `spec.serverJson`: the `server.json` as published. Required for new versions. Registry configuration (credential, launch settings) stays beside it in the spec. |

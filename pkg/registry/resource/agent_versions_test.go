@@ -38,14 +38,19 @@ func agentVersionsAPI(t *testing.T) humatest.TestAPI {
 	return api
 }
 
-func a2aAgentDoc(tag, title, cardVersion string) string {
+// a2aAgentDoc is an A2A Agent whose card has the given description and
+// version; an empty cardVersion leaves the card out. An agent with a card
+// takes its description from it, so a different description is different
+// content for the same version.
+func a2aAgentDoc(tag, description, cardVersion string) string {
 	doc := "apiVersion: ar.dev/v1alpha1\nkind: Agent\nmetadata:\n  namespace: default\n  name: planner\n"
 	if tag != "" {
 		doc += "  tag: \"" + tag + "\"\n"
 	}
-	doc += "spec:\n  title: " + title + "\n"
+	doc += "spec:\n  source:\n    image: ghcr.io/example/planner:1.0.0\n"
 	if cardVersion != "" {
-		doc += cardtest.MinimalYAML(cardVersion, 2)
+		doc += strings.Replace(cardtest.MinimalYAML(cardVersion, 2),
+			"description: An agent for tests.", "description: "+description, 1)
 	}
 	return doc
 }

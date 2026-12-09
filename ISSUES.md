@@ -68,7 +68,6 @@ Registry records are immutable, and a delete now keeps the version and appends a
 Found while testing step 2 on the k3s cluster, 2026-12-03 and 2026-12-04.
 
 - *Platform:* **Unused 409 for Agents:** `mapApplyErrorToHuma` (`pkg/registry/resource/handler.go`) maps an immutable-version refusal to `409`, but Agents have no single-resource `PUT`; they're written only by `POST /v0/apply`, which reports every refusal inside `200` as `status: failed`.
-- *Platform:* **Registry copies of card fields:** an Agent still carries `spec.description` (and `spec.title`) beside the card's own name and description. The data model's decision "Duplicated fields" ([agent-registry-data-model.md](docs/agent-registry-data-model.md), section 10) says the registry keeps no separate copies.
 - *Platform:* **`arctl init agent` writes no card:** the generated `agent.yaml` has no `spec.card`, so applying it fails for an A2A agent (the default protocol).
 - *Test:* **End-to-end tests apply card-less A2A agents:** `test/e2e` (declarative, tagging, remote resources, init/build/run) apply A2A Agents without a card, which are now refused. They need kind and weren't run.
 
@@ -192,7 +191,7 @@ All were Running and Ready on 2026-12-04. The cause isn't known: the host's netw
 
 Left for later cleanup; registry records are immutable, so removing one means marking it deleted.
 
-- **Agents from the step 2 test:** `default/card-probe` 1.0.0, 1.1.0, 1.2.0, 1.4.0 (1.3.0 already deleted) and `default/http-probe` (`latest`); `default/vid-probe` 1.0.0, 1.1.0 (deleted) and 1.2.0 (2026-12-08).
+- **Agents from the step 2 test:** `default/card-probe` 1.0.0, 1.1.0, 1.2.0, 1.4.0 (1.3.0 already deleted) and `default/http-probe` (`latest`); `default/vid-probe` 1.0.0, 1.1.0 (deleted), 1.2.0 (2026-12-08) and 1.3.0 (2026-12-09); `default/http-probe` 2.0.0 (2026-12-09).
 - **mcp-probe:** Agent `default/mcp-probe` 0.1.0, 0.1.1, 0.1.2 and Deployment `default/mcp-probe-agent` (blank target, runs 0.1.2).
 - **Approval requests:** `arq_01a23fc4…` (2026-12-04, a writer's changed `card-probe@1.0.0`, approved, ended `failed`) and `arq_01a2556b…` (2026-12-08, `vid-probe@1.2.0`, approved and applied). Nothing to clean up; they stay in the approvals history.
 - **Test rule:** `authzen/platform_e2e_mcp_credentials.rego` in the policy repository (now v13, PR #13), which lets `echo-probe` 1.0.1 and `mcp-probe` 0.1.2 call the test MCP servers. Remove it through the Policies page.

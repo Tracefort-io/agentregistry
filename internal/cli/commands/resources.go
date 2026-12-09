@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -142,8 +143,23 @@ func agentRow(agent *v1alpha1.Agent) []string {
 		printer.TruncateString(agent.Metadata.Name, 40),
 		agent.Metadata.Tag,
 		agentDisplayMode(agent.Spec),
-		printer.TruncateString(printer.EmptyValueOrDefault(agent.Spec.Description, "<none>"), 60),
+		printer.TruncateString(printer.EmptyValueOrDefault(agentDescription(agent.Spec), "<none>"), 60),
 	}
+}
+
+// agentDescription is the agent's display description: its Agent Card's,
+// or spec.description for an agent without a card.
+func agentDescription(spec v1alpha1.AgentSpec) string {
+	if len(spec.Card) == 0 {
+		return spec.Description
+	}
+	var card struct {
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(spec.Card, &card); err != nil {
+		return ""
+	}
+	return card.Description
 }
 
 func agentDisplayMode(spec v1alpha1.AgentSpec) string {

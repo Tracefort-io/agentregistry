@@ -123,7 +123,10 @@ func validateAgentSpec(s *AgentSpec) FieldErrors {
 
 // validateAgentCard checks the Agent Card against the A2A protocol
 // definition (pkg/a2a/card). A card is required when the agent speaks A2A,
-// and its version must be usable as the version's tag.
+// and its version must be usable as the version's tag. An agent with a card
+// takes its display title, description and icon from it, so the registry's
+// own fields for them must be empty: two copies could disagree
+// (docs/agent-registry-data-model.md, decision "Duplicated fields").
 func validateAgentCard(s *AgentSpec) FieldErrors {
 	var errs FieldErrors
 	if len(s.Card) == 0 {
@@ -131,6 +134,16 @@ func validateAgentCard(s *AgentSpec) FieldErrors {
 			errs.Append("spec.card", fmt.Errorf("%w: an agent that speaks A2A must publish its Agent Card", ErrRequiredField))
 		}
 		return errs
+	}
+	for _, f := range []struct{ path, value, what, cardField string }{
+		{"spec.title", s.Title, "title", "name"},
+		{"spec.description", s.Description, "description", "description"},
+		{"spec.iconUrl", s.IconURL, "icon", "iconUrl"},
+	} {
+		if f.value != "" {
+			errs.Append(f.path, fmt.Errorf("%w: an agent with an Agent Card takes its %s from the card's %s; omit it",
+				ErrInvalidFormat, f.what, f.cardField))
+		}
 	}
 	decoded, err := card.Validate(s.Card)
 	if err != nil {
