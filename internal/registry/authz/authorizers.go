@@ -21,7 +21,8 @@ const (
 	ActionAdmin  = "admin"
 )
 
-// BuiltinKinds are the kinds every PEP covers.
+// BuiltinKinds are the kinds GET /v0/me reports permissions for. Checks
+// themselves cover any kind.
 var BuiltinKinds = []string{
 	v1alpha1.KindAgent,
 	v1alpha1.KindMCPServer,
@@ -34,19 +35,21 @@ var BuiltinKinds = []string{
 	v1alpha1.KindSecret,
 }
 
-// actionFor maps a resource handler verb to a contract action.
-func actionFor(verb string) (string, bool) {
+// actionFor maps a resource handler verb to a contract action. The four
+// handler verbs have contract names; any other operation is sent under its
+// own name, so the PDP decides it.
+func actionFor(verb string) string {
 	switch verb {
 	case "get":
-		return ActionRead, true
+		return ActionRead
 	case "list":
-		return ActionList, true
+		return ActionList
 	case "apply":
-		return ActionApply, true
+		return ActionApply
 	case "delete":
-		return ActionDelete, true
+		return ActionDelete
 	default:
-		return "", false
+		return verb
 	}
 }
 
@@ -77,19 +80,7 @@ func listResource(kind, namespace string) authzen.Resource {
 	return authzen.Resource{Type: resourceType(kind), ID: id, Properties: props}
 }
 
-// Authorizers returns one hook per covered kind. The apply batch endpoint
-// denies kinds without a hook once any are wired, so every kind the
-// registry serves must be covered (add extension kinds via
-// Config.ExtraKinds).
-func (p *PEP) Authorizers() map[string]types.Authorizer {
-	out := make(map[string]types.Authorizer, len(p.kinds))
-	for _, kind := range p.kinds {
-		out[kind] = p.Authorize
-	}
-	return out
-}
-
-// Authorize gates one resource handler call.
+// Authorize gates one resource handler call, for any kind.
 //
 //   - no or unauthenticated session: 401
 //   - SystemSession: allowed without asking the PDP
@@ -102,12 +93,7 @@ func (p *PEP) Authorize(ctx context.Context, in types.AuthorizeInput) error {
 	if c.system {
 		return nil
 	}
-	action, ok := actionFor(in.Verb)
-	if !ok {
-		p.log.InfoContext(ctx, "authz denied unknown verb", "verb", in.Verb, "kind", in.Kind,
-			"subject_id", c.subject.ID, "request_id", authzen.RequestIDFrom(ctx))
-		return forbidden(fmt.Sprintf("unsupported operation %q", in.Verb))
-	}
+	action := actionFor(in.Verb)
 	if in.Kind == v1alpha1.KindDeployment && action == ActionApply {
 		return p.authorizeDeploymentApply(ctx, c.subject, in)
 	}

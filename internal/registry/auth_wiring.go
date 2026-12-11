@@ -3,7 +3,6 @@ package registry
 import (
 	"context"
 	"fmt"
-	"maps"
 	"net/url"
 	"os"
 	"slices"
@@ -128,10 +127,10 @@ func protectedResourceMetadataURL(resource string) string {
 	return u.String()
 }
 
-// applyHooks installs the PEP's per-kind Authorizers and ListFilters into
-// options for every kind with a store, so the resource handlers, the batch
-// apply endpoint and the MCP bridge all ask the PDP, and lets the PEP answer
-// GET /v0/me. Hooks already set in options win per kind.
+// applyHooks installs the PEP as the default check and list filter for every
+// kind, so the resource handlers, the batch apply endpoint and the MCP bridge
+// all ask the PDP, and lets the PEP answer GET /v0/me for the kinds with a
+// store. Per-kind hooks already set in options stay as overrides.
 func (w authWiring) applyHooks(options *types.AppOptions, stores map[string]*v1alpha1store.Store, recorder audit.Recorder) error {
 	if w.pdp == nil {
 		return nil
@@ -153,8 +152,14 @@ func (w authWiring) applyHooks(options *types.AppOptions, stores map[string]*v1a
 	if err != nil {
 		return fmt.Errorf("create authz pep: %w", err)
 	}
-	options.Authorizers = mergeHooks(pep.Authorizers(), options.Authorizers)
-	options.ListFilters = mergeHooks(pep.ListFilters(), options.ListFilters)
+	// One check for every kind; per-kind entries already in options stay as
+	// overrides.
+	if options.DefaultAuthorizer == nil {
+		options.DefaultAuthorizer = pep.Authorize
+	}
+	if options.DefaultListFilter == nil {
+		options.DefaultListFilter = pep.ListFilter
+	}
 	if options.Permissions == nil {
 		options.Permissions = pep.Permissions
 	}
@@ -163,13 +168,6 @@ func (w authWiring) applyHooks(options *types.AppOptions, stores map[string]*v1a
 		options.MCPResourceMetadataURL = w.mcpMetadataURL
 	}
 	return nil
-}
-
-// mergeHooks returns base with every entry of override applied on top.
-func mergeHooks[V any](base, override map[string]V) map[string]V {
-	out := maps.Clone(base)
-	maps.Copy(out, override)
-	return out
 }
 
 // pdpTokenSource is how the registry authenticates to the PDP: OAuth 2.0

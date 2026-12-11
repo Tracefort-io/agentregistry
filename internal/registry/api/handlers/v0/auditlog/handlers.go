@@ -1,4 +1,5 @@
-// Package auditlog serves GET /v0/audit: the audit log, for registry admins.
+// Package auditlog serves GET /v0/audit: the audit log, for the callers the
+// PDP allows to list it.
 package auditlog
 
 import (
@@ -11,17 +12,23 @@ import (
 
 	"github.com/agentregistry-dev/agentregistry/pkg/logging"
 	"github.com/agentregistry-dev/agentregistry/pkg/registry/audit"
+	"github.com/agentregistry-dev/agentregistry/pkg/registry/auth"
 	"github.com/agentregistry-dev/agentregistry/pkg/types"
 )
 
 var logger = logging.New("audit-api")
 
+// Authorizer asks the PDP; auth.Authorizer implements it.
+type Authorizer interface {
+	Check(ctx context.Context, verb auth.PermissionAction, resource auth.Resource) error
+}
+
 // Config wires the endpoint.
 type Config struct {
 	// Lister reads the stored events.
 	Lister audit.Lister
-	// IsAdmin reports whether the caller may read the audit log.
-	IsAdmin func(ctx context.Context) bool
+	// Authorizer decides who may list the audit log. Nil refuses everyone.
+	Authorizer Authorizer
 }
 
 // EventsBody is the GET /v0/audit response.
@@ -50,11 +57,14 @@ func Register(api huma.API, pathPrefix string, cfg Config) {
 		Method:      http.MethodGet,
 		Path:        pathPrefix + "/audit",
 		Summary:     "List audit events",
-		Description: "Who applied or deleted what, and which reads were refused, newest first. Registry admins only.",
+		Description: "Who applied or deleted what, and which reads were refused, newest first. Callers the PDP allows to list audit_log.",
 		Tags:        []string{"audit"},
 	}, func(ctx context.Context, in *input) (*types.Response[EventsBody], error) {
-		if cfg.IsAdmin == nil || !cfg.IsAdmin(ctx) {
-			return nil, huma.Error403Forbidden("reading the audit log requires registry admin")
+		if cfg.Authorizer == nil {
+			return nil, huma.Error403Forbidden("not permitted to list the audit log")
+		}
+		if err := cfg.Authorizer.Check(ctx, auth.PermissionActionList, auditResource(in)); err != nil {
+			return nil, err // the PEP's error carries 401, 403 or 503
 		}
 		q := audit.Query{
 			Actor: in.Actor, Action: in.Action, Outcome: in.Outcome,
@@ -82,6 +92,19 @@ func Register(api huma.API, pathPrefix string, cfg Config) {
 		}
 		return &types.Response[EventsBody]{Body: EventsBody{Events: events, NextCursor: next}}, nil
 	})
+}
+
+// auditResource is the audit log as an AuthZEN resource, with the filters
+// the caller set, so a policy can allow a scoped view.
+func auditResource(in *input) auth.Resource {
+	filters := map[string]any{}
+	for k, v := range map[string]string{"actor": in.Actor, "action": in.Action, "outcome": in.Outcome,
+		"kind": in.Kind, "namespace": in.Namespace, "name": in.Name} {
+		if v != "" {
+			filters[k] = v
+		}
+	}
+	return auth.Resource{Type: "audit_log", Name: "agentregistry", Properties: map[string]any{"filters": filters}}
 }
 
 func parseTime(field, value string) (time.Time, error) {

@@ -3,6 +3,7 @@ package authz
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/agentregistry-dev/agentregistry/pkg/registry/auth"
@@ -12,19 +13,15 @@ import (
 // registryResource is the target of the registry-wide admin check.
 var registryResource = authzen.Resource{Type: "registry", ID: PEPName}
 
-// permissionAction maps an auth.PermissionAction to a contract action.
-func permissionAction(a auth.PermissionAction) (string, bool) {
+// permissionAction maps an auth.PermissionAction to a contract action:
+// publish and edit are apply; any other permission is sent under its own
+// name, so the PDP decides it.
+func permissionAction(a auth.PermissionAction) string {
 	switch a {
-	case auth.PermissionActionRead:
-		return ActionRead, true
 	case auth.PermissionActionPublish, auth.PermissionActionEdit:
-		return ActionApply, true
-	case auth.PermissionActionDelete:
-		return ActionDelete, true
-	case auth.PermissionActionDeploy:
-		return ActionDeploy, true
+		return ActionApply
 	default:
-		return "", false
+		return string(a)
 	}
 }
 
@@ -35,7 +32,9 @@ func permissionResource(r auth.Resource) authzen.Resource {
 	if r.Type == auth.PermissionArtifactTypeServer {
 		typ = "mcpserver"
 	}
-	props := map[string]any{"name": r.Name}
+	props := make(map[string]any, len(r.Properties)+2)
+	maps.Copy(props, r.Properties)
+	props["name"] = r.Name
 	if ns, name, ok := strings.Cut(r.Name, "/"); ok {
 		props["namespace"], props["name"] = ns, name
 	}
@@ -52,10 +51,7 @@ func (p *PEP) Check(ctx context.Context, s auth.Session, verb auth.PermissionAct
 	if c.system {
 		return nil
 	}
-	action, ok := permissionAction(verb)
-	if !ok {
-		return forbidden(fmt.Sprintf("unsupported permission %q", verb))
-	}
+	action := permissionAction(verb)
 	res := permissionResource(resource)
 	permit, err := p.evaluate(ctx, c.subject, action, res)
 	if err != nil {

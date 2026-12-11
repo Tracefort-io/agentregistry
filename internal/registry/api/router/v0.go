@@ -28,6 +28,7 @@ import (
 	"github.com/agentregistry-dev/agentregistry/pkg/api/v1alpha1"
 	"github.com/agentregistry-dev/agentregistry/pkg/api/v1alpha1/registries"
 	"github.com/agentregistry-dev/agentregistry/pkg/registry/audit"
+	"github.com/agentregistry-dev/agentregistry/pkg/registry/auth"
 	"github.com/agentregistry-dev/agentregistry/pkg/registry/resource"
 	"github.com/agentregistry-dev/agentregistry/pkg/registry/v1alpha1store"
 	"github.com/agentregistry-dev/agentregistry/pkg/types"
@@ -106,10 +107,11 @@ type RouteOptions struct {
 	// for a registry without authorization.
 	Permissions types.PermissionsFunc
 
-	// AuditLister serves GET /v0/audit to callers IsRegistryAdmin accepts.
+	// AuditLister serves GET /v0/audit to callers the Authorizer allows.
 	// Nil leaves the endpoint out.
-	AuditLister     audit.Lister
-	IsRegistryAdmin func(ctx context.Context) bool
+	AuditLister audit.Lister
+	// Authorizer asks the PDP outside the per-kind hooks: the audit log.
+	Authorizer *auth.Authorizer
 
 	// Approvals holds batch-apply writes that need approval and applies
 	// them once approved; ApprovalsAPI serves /v0/approvals and
@@ -166,10 +168,11 @@ func RegisterRoutes(
 		Kinds:       slices.Collect(maps.Keys(opts.Stores)),
 	})
 	if opts.AuditLister != nil {
-		v0auditlog.Register(api, pathPrefix, v0auditlog.Config{
-			Lister:  opts.AuditLister,
-			IsAdmin: opts.IsRegistryAdmin,
-		})
+		auditCfg := v0auditlog.Config{Lister: opts.AuditLister}
+		if opts.Authorizer != nil {
+			auditCfg.Authorizer = opts.Authorizer
+		}
+		v0auditlog.Register(api, pathPrefix, auditCfg)
 	}
 
 	// v1alpha1 generic routes. Cross-kind dangling-ref detection uses
@@ -189,7 +192,7 @@ func RegisterRoutes(
 		opts.Approvals,
 	)
 	if opts.ApprovalsAPI != nil {
-		v0approvals.Register(api, pathPrefix, v0approvals.Config{Service: opts.ApprovalsAPI, IsAdmin: opts.IsRegistryAdmin})
+		v0approvals.Register(api, pathPrefix, v0approvals.Config{Service: opts.ApprovalsAPI})
 	}
 	if opts.PoliciesAPI != nil {
 		v0policies.Register(api, pathPrefix, v0policies.Config{Service: opts.PoliciesAPI})
@@ -218,8 +221,8 @@ func RegisterRoutes(
 			mcpregistrycompat.Register(api, mcpregistrycompat.Config{
 				PathPrefix: cfg.MCPRegistryCompatPathPrefix,
 				Store:      store,
-				ListFilter: opts.PerKindHooks.ListFilters[v1alpha1.KindMCPServer],
-				Authorize:  opts.PerKindHooks.Authorizers[v1alpha1.KindMCPServer],
+				ListFilter: opts.PerKindHooks.ListFilterFor(v1alpha1.KindMCPServer),
+				Authorize:  opts.PerKindHooks.AuthorizerFor(v1alpha1.KindMCPServer),
 			})
 		}
 	}
@@ -242,7 +245,7 @@ func RegisterRoutes(
 			pluginmarketplacecompat.Register(api, pluginmarketplacecompat.Config{
 				PathPrefix: cfg.PluginMarketplaceCompatPathPrefix,
 				Store:      store,
-				ListFilter: opts.PerKindHooks.ListFilters[v1alpha1.KindPlugin],
+				ListFilter: opts.PerKindHooks.ListFilterFor(v1alpha1.KindPlugin),
 			})
 		}
 	}
@@ -288,7 +291,7 @@ func registerKindRoutes(
 			BasePrefix:  basePrefix,
 			Store:       stores[v1alpha1.KindDeployment],
 			LogResolver: logResolver,
-			Authorize:   perKind.Authorizers[v1alpha1.KindDeployment],
+			Authorize:   perKind.AuthorizerFor(v1alpha1.KindDeployment),
 		})
 	}
 
@@ -314,7 +317,7 @@ func registerKindRoutes(
 		Stores:            stores,
 		Resolver:          resolver,
 		RegistryValidator: registryValidator,
-		Authorizers:       perKind.Authorizers,
+		Authorizers:       perKind.AuthorizersFor(slices.Collect(maps.Keys(stores))),
 		PostUpserts:       perKind.PostUpserts,
 		OnUpsertErrors:    perKind.OnUpsertErrors,
 		PostDeletes:       perKind.PostDeletes,

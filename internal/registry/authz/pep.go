@@ -44,7 +44,7 @@ type Config struct {
 	// SearchMax caps Resource Search results per list (default ListMax).
 	// Results beyond it fail the list with 503.
 	SearchMax int
-	// ExtraKinds adds extension kinds to Authorizers and ListFilters.
+	// ExtraKinds adds extension kinds to those GET /v0/me reports.
 	ExtraKinds []string
 	// Logger overrides the package logger.
 	Logger *slog.Logger
@@ -68,8 +68,8 @@ type PEP struct {
 
 var _ auth.AuthzProvider = (*PEP)(nil)
 
-// New returns a PEP. Wire its Authorizers, ListFilters and (as
-// auth.AuthzProvider) the PEP itself.
+// New returns a PEP. Wire its Authorize and ListFilter as the default check
+// and list filter for every kind, and (as auth.AuthzProvider) the PEP itself.
 func New(cfg Config) (*PEP, error) {
 	if cfg.Client == nil {
 		return nil, errors.New("authz: a PDP client is required")

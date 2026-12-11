@@ -27,8 +27,8 @@ func applyOSSSchema(t *testing.T, ctx context.Context, dsn string) {
 		database.MustNewSchema(database.OSSSchema))
 	require.NoError(t, err)
 	defer func() { _, _ = mg.Close() }()
-	if err := mg.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		t.Fatalf("apply OSS migrations: %v", err)
+	if err := mg.Steps(1); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		t.Fatalf("apply OSS migration 001: %v", err)
 	}
 }
 

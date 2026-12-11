@@ -23,19 +23,18 @@ var logger = logging.New("approvals-api")
 
 // Service is what the handlers need from the approvals component.
 type Service interface {
-	List(ctx context.Context, subject string, all bool, statuses []string, limit int, cursor string) ([]v1alpha1store.ApprovalRequest, string, error)
-	Get(ctx context.Context, id, subject string, admin bool) (v1alpha1store.ApprovalRequest, error)
-	Cancel(ctx context.Context, id, subject string, admin bool, reason string) (v1alpha1store.ApprovalRequest, error)
+	List(ctx context.Context, all bool, statuses []string, limit int, cursor string) ([]v1alpha1store.ApprovalRequest, string, error)
+	Get(ctx context.Context, id string) (v1alpha1store.ApprovalRequest, error)
+	Cancel(ctx context.Context, id, reason string) (v1alpha1store.ApprovalRequest, error)
 	ReviewList(ctx context.Context, approverToken string) ([]svc.ApprovalReview, error)
 	ReviewGet(ctx context.Context, approverToken, id string) (svc.ApprovalReview, error)
 	Decide(ctx context.Context, approverToken, id, decision, comment string) (svc.ApprovalReview, error)
 }
 
-// Config wires the endpoints.
+// Config wires the endpoints. Who may see and cancel which held requests is
+// decided by the PDP, through the Service.
 type Config struct {
 	Service Service
-	// IsAdmin reports a registry admin, who sees and may cancel every request.
-	IsAdmin func(ctx context.Context) bool
 }
 
 // ApprovalListBody is the GET /v0/approvals response.
@@ -51,7 +50,7 @@ type ApprovalReviewsBody struct {
 
 type listInput struct {
 	Status string `query:"status" doc:"Comma-separated states, for example pending,approved"`
-	All    bool   `query:"all" doc:"Every requester's requests (registry admins only)"`
+	All    bool   `query:"all" doc:"Every requester's requests, as far as the PDP allows the caller to read them"`
 	Limit  int    `query:"limit" minimum:"1" maximum:"200" default:"50"`
 	Cursor string `query:"cursor"`
 }
@@ -87,15 +86,12 @@ type decideInput struct {
 
 // Register adds the endpoints under pathPrefix.
 func Register(api huma.API, pathPrefix string, cfg Config) {
-	isAdmin := func(ctx context.Context) bool { return cfg.IsAdmin != nil && cfg.IsAdmin(ctx) }
-
 	huma.Register(api, huma.Operation{
 		OperationID: "list-approval-requests", Method: http.MethodGet, Path: pathPrefix + "/approvals",
 		Summary: "List changes held for approval", Tags: []string{"approvals"},
-		Description: "The caller's own requests, newest first; all=true lists everyone's for a registry admin.",
+		Description: "The caller's own requests, newest first; all=true lists everyone's. Only the requests the PDP lets the caller read are returned, so a page can hold fewer than limit.",
 	}, func(ctx context.Context, in *listInput) (*types.Response[ApprovalListBody], error) {
-		subject, err := callerSubject(ctx)
-		if err != nil {
+		if err := requireCaller(ctx); err != nil {
 			return nil, err
 		}
 		var statuses []string
@@ -104,7 +100,7 @@ func Register(api huma.API, pathPrefix string, cfg Config) {
 				statuses = append(statuses, st)
 			}
 		}
-		reqs, next, err := cfg.Service.List(ctx, subject, in.All && isAdmin(ctx), statuses, in.Limit, in.Cursor)
+		reqs, next, err := cfg.Service.List(ctx, in.All, statuses, in.Limit, in.Cursor)
 		if err != nil {
 			return nil, mapError(ctx, err)
 		}
@@ -118,11 +114,10 @@ func Register(api huma.API, pathPrefix string, cfg Config) {
 		OperationID: "get-approval-request", Method: http.MethodGet, Path: pathPrefix + "/approvals/{id}",
 		Summary: "Get a change held for approval", Tags: []string{"approvals"},
 	}, func(ctx context.Context, in *idInput) (*types.Response[v1alpha1store.ApprovalRequest], error) {
-		subject, err := callerSubject(ctx)
-		if err != nil {
+		if err := requireCaller(ctx); err != nil {
 			return nil, err
 		}
-		r, err := cfg.Service.Get(ctx, in.ID, subject, isAdmin(ctx))
+		r, err := cfg.Service.Get(ctx, in.ID)
 		if err != nil {
 			return nil, mapError(ctx, err)
 		}
@@ -133,11 +128,10 @@ func Register(api huma.API, pathPrefix string, cfg Config) {
 		OperationID: "cancel-approval-request", Method: http.MethodPost, Path: pathPrefix + "/approvals/{id}/cancel",
 		Summary: "Withdraw a change held for approval", Tags: []string{"approvals"},
 	}, func(ctx context.Context, in *cancelInput) (*types.Response[v1alpha1store.ApprovalRequest], error) {
-		subject, err := callerSubject(ctx)
-		if err != nil {
+		if err := requireCaller(ctx); err != nil {
 			return nil, err
 		}
-		r, err := cfg.Service.Cancel(ctx, in.ID, subject, isAdmin(ctx), in.Body.Reason)
+		r, err := cfg.Service.Cancel(ctx, in.ID, in.Body.Reason)
 		if err != nil {
 			return nil, mapError(ctx, err)
 		}
@@ -195,12 +189,13 @@ func Register(api huma.API, pathPrefix string, cfg Config) {
 	})
 }
 
-func callerSubject(ctx context.Context) (string, error) {
+// requireCaller refuses a caller who is not signed in.
+func requireCaller(ctx context.Context) error {
 	s, ok := auth.AuthSessionFrom(ctx)
 	if !ok || s == nil || !s.Principal().IsAuthenticated() {
-		return "", huma.Error401Unauthorized("approvals need a signed-in caller")
+		return huma.Error401Unauthorized("approvals need a signed-in caller")
 	}
-	return s.Principal().Subject, nil
+	return nil
 }
 
 func bearer(header string) (string, error) {
@@ -215,9 +210,15 @@ func bearer(header string) (string, error) {
 // service's internals.
 func mapError(ctx context.Context, err error) error {
 	var problem *svc.ProblemError
+	var status huma.StatusError
 	switch {
 	case errors.Is(err, v1alpha1store.ErrApprovalNotFound), errors.Is(err, svc.ErrNotFound):
 		return huma.Error404NotFound("approval request not found")
+	case errors.Is(err, svc.ErrForbidden):
+		return huma.Error403Forbidden("not permitted")
+	case errors.As(err, &status):
+		// The PEP's own answer: 401, 403 or 503.
+		return err
 	case errors.Is(err, svc.ErrNotPending):
 		return huma.Error409Conflict(err.Error())
 	case errors.As(err, &problem) && problem.Status == http.StatusForbidden:

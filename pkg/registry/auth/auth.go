@@ -31,6 +31,8 @@ const (
 	PermissionActionEdit    PermissionAction = "edit"
 	PermissionActionDelete  PermissionAction = "delete"
 	PermissionActionDeploy  PermissionAction = "deploy"
+	PermissionActionList    PermissionAction = "list"
+	PermissionActionCancel  PermissionAction = "cancel"
 )
 
 type Permission struct {
@@ -41,6 +43,9 @@ type Permission struct {
 type Resource struct {
 	Name string
 	Type PermissionArtifactType
+	// Properties are sent to the PDP as the resource's properties. The
+	// name and namespace taken from Name take precedence over them.
+	Properties map[string]any
 }
 
 type User struct {

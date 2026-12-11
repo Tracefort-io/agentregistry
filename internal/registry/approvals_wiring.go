@@ -21,7 +21,7 @@ import (
 // callback handler (when a callback URL is configured), and the loop that
 // follows held requests. Every replica runs the loop; each step moves a
 // request on with a compare-and-set, so only one replica applies it.
-func buildApprovals(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, pdp *authzen.Client, recorder audit.Recorder) (*approvals.Service, http.Handler, error) {
+func buildApprovals(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, pdp *authzen.Client, recorder audit.Recorder, authorizer approvals.Authorizer) (*approvals.Service, http.Handler, error) {
 	if !cfg.ApprovalsEnabled {
 		return nil, nil, nil
 	}
@@ -48,7 +48,7 @@ func buildApprovals(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool,
 		return nil, nil, err
 	}
 	store := v1alpha1store.NewApprovalRequestStore(pool, pkgdb.OSSSchemaRegistry().MustGet(pkgdb.OSSSourceName))
-	svc, err := approvals.New(approvals.Config{Store: store, ARS: ars, Audit: recorder, CallbackURL: cfg.ApprovalsCallbackURL})
+	svc, err := approvals.New(approvals.Config{Store: store, ARS: ars, Audit: recorder, CallbackURL: cfg.ApprovalsCallbackURL, Authorizer: authorizer})
 	if err != nil {
 		return nil, nil, err
 	}

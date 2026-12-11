@@ -17,6 +17,7 @@ package crud
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -35,11 +36,19 @@ import (
 // for this kind".
 type PerKindHooks struct {
 	// Authorizers gates every read + write operation per kind; see
-	// resource.Config.Authorize for the contract.
+	// resource.Config.Authorize for the contract. A kind without an entry
+	// uses DefaultAuthorizer.
 	Authorizers map[string]func(ctx context.Context, in resource.AuthorizeInput) error
+	// DefaultAuthorizer gates every kind without an entry in Authorizers.
+	// Once Authorizers or DefaultAuthorizer is set, a kind with neither is
+	// refused (fail closed); with both unset, nothing is checked.
+	DefaultAuthorizer func(ctx context.Context, in resource.AuthorizeInput) error
 	// ListFilters injects ExtraWhere predicates into list queries per
 	// kind; see resource.Config.ListFilter.
 	ListFilters map[string]func(ctx context.Context, in resource.AuthorizeInput) (string, []any, error)
+	// DefaultListFilter filters lists of every kind without an entry in
+	// ListFilters, under the same fail-closed rule.
+	DefaultListFilter func(ctx context.Context, in resource.AuthorizeInput) (string, []any, error)
 	// PostUpserts run after a successful PUT; see resource.Config.PostUpsert.
 	// Wired by downstream builds that need to mirror state into a
 	// type-specific sidecar table on Runtime apply, drive a
@@ -61,6 +70,68 @@ type PerKindHooks struct {
 	// Audit records every apply and delete, with its outcome. Nil records
 	// nothing.
 	Audit audit.Recorder
+}
+
+// AuthorizerFor returns kind's check: its own entry, else the default. When
+// checks are wired but kind has neither, the check refuses (fail closed);
+// when none are wired, it is nil and nothing is checked.
+func (h PerKindHooks) AuthorizerFor(kind string) func(context.Context, resource.AuthorizeInput) error {
+	if fn := h.Authorizers[kind]; fn != nil {
+		return fn
+	}
+	if h.DefaultAuthorizer != nil {
+		return h.DefaultAuthorizer
+	}
+	if len(h.Authorizers) == 0 {
+		return nil
+	}
+	return func(context.Context, resource.AuthorizeInput) error {
+		return noAuthorizer(kind)
+	}
+}
+
+// ListFilterFor is AuthorizerFor for list filters.
+func (h PerKindHooks) ListFilterFor(kind string) func(context.Context, resource.AuthorizeInput) (string, []any, error) {
+	if fn := h.ListFilters[kind]; fn != nil {
+		return fn
+	}
+	if h.DefaultListFilter != nil {
+		return h.DefaultListFilter
+	}
+	if len(h.ListFilters) == 0 {
+		return nil
+	}
+	return func(context.Context, resource.AuthorizeInput) (string, []any, error) {
+		return "", nil, noAuthorizer(kind)
+	}
+}
+
+// AuthorizersFor resolves AuthorizerFor for each kind; kinds with no check
+// (nothing wired) are left out.
+func (h PerKindHooks) AuthorizersFor(kinds []string) map[string]func(context.Context, resource.AuthorizeInput) error {
+	out := make(map[string]func(context.Context, resource.AuthorizeInput) error, len(kinds))
+	for _, kind := range kinds {
+		if fn := h.AuthorizerFor(kind); fn != nil {
+			out[kind] = fn
+		}
+	}
+	return out
+}
+
+// ListFiltersFor resolves ListFilterFor for each kind; kinds with no filter
+// (nothing wired) are left out.
+func (h PerKindHooks) ListFiltersFor(kinds []string) map[string]func(context.Context, resource.AuthorizeInput) (string, []any, error) {
+	out := make(map[string]func(context.Context, resource.AuthorizeInput) (string, []any, error), len(kinds))
+	for _, kind := range kinds {
+		if fn := h.ListFilterFor(kind); fn != nil {
+			out[kind] = fn
+		}
+	}
+	return out
+}
+
+func noAuthorizer(kind string) error {
+	return huma.Error403Forbidden(fmt.Sprintf("no authorizer wired for kind %q", kind))
 }
 
 // Register wires the namespace-scoped + cross-namespace list endpoints for
@@ -93,8 +164,8 @@ func Register(
 			Store:                       store,
 			Resolver:                    resolver,
 			RegistryValidator:           registryValidator,
-			Authorize:                   perKind.Authorizers[kind],
-			ListFilter:                  perKind.ListFilters[kind],
+			Authorize:                   perKind.AuthorizerFor(kind),
+			ListFilter:                  perKind.ListFilterFor(kind),
 			EnableOriginFilter:          kind == v1alpha1.KindDeployment,
 			IncludeTerminatingByDefault: kind == v1alpha1.KindRuntime,
 			PostUpsert:                  perKind.PostUpserts[kind],

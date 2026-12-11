@@ -272,8 +272,8 @@ func App(ctx context.Context, opts ...types.AppOptions) error {
 	hookAgentImages(&perKindHooks, v1alpha1store.NewAgentImages(pool, pkgdb.OSSSchemaRegistry().MustGet(pkgdb.OSSSourceName)), imageDigests)
 	routeOpts := buildRouteOptions(options, stores, deploymentAdapters, perKindHooks)
 	routeOpts.AuditLister = auditWiring.lister
-	routeOpts.IsRegistryAdmin = authz.IsRegistryAdmin
-	approvalsSvc, approvalsCallback, err := buildApprovals(ctx, cfg, pool, authWiring.pdp, auditWiring.recorder)
+	routeOpts.Authorizer = &authz
+	approvalsSvc, approvalsCallback, err := buildApprovals(ctx, cfg, pool, authWiring.pdp, auditWiring.recorder, &authz)
 	if err != nil {
 		return fmt.Errorf("configure approvals: %w", err)
 	}
@@ -798,6 +798,22 @@ func crudPerKindHooks(options types.AppOptions) crud.PerKindHooks {
 			}
 		}
 	}
+	if f := options.DefaultAuthorizer; f != nil {
+		hooks.DefaultAuthorizer = func(ctx context.Context, in resource.AuthorizeInput) error {
+			return f(ctx, types.AuthorizeInput{
+				Verb: in.Verb, Kind: in.Kind, Namespace: in.Namespace,
+				Name: in.Name, Tag: in.Tag, Object: in.Object,
+			})
+		}
+	}
+	if f := options.DefaultListFilter; f != nil {
+		hooks.DefaultListFilter = func(ctx context.Context, in resource.AuthorizeInput) (string, []any, error) {
+			return f(ctx, types.AuthorizeInput{
+				Verb: in.Verb, Kind: in.Kind, Namespace: in.Namespace,
+				Name: in.Name, Tag: in.Tag, Object: in.Object,
+			})
+		}
+	}
 	// PostUpserts / PostDeletes are already (ctx, v1alpha1.Object) →
 	// error so they pass through verbatim — no adapter needed.
 	if len(options.PostUpserts) > 0 {
@@ -964,7 +980,8 @@ func startMCPServer(
 	if cfg.MCPPort <= 0 {
 		return nil
 	}
-	mcpServer := mcpregistry.NewServer(stores, hooks.Authorizers, hooks.ListFilters)
+	kinds := slices.Collect(maps.Keys(stores))
+	mcpServer := mcpregistry.NewServer(stores, hooks.AuthorizersFor(kinds), hooks.ListFiltersFor(kinds))
 	var handler http.Handler = mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
 		return mcpServer
 	}, &mcp.StreamableHTTPOptions{})

@@ -43,6 +43,11 @@ Built only from verified token claims.
 | Delete | `delete` |
 | Create or change a Deployment | `deploy` (on the target) |
 | Registry-wide admin check | `admin` |
+| List the audit log | `list` (on `audit_log`) |
+| List, see or withdraw held changes | `list`, `read`, `cancel` (on `approval_request`) |
+| Any other operation | its own name |
+
+The registry refuses no operation itself: one without a policy rule is denied by the PDP's default.
 
 ## Resource
 
@@ -54,10 +59,12 @@ Built only from verified token claims.
 }
 ```
 
-- `type` is one of `agent`, `mcpserver`, `skill`, `prompt`, `plugin`, `model`, `runtime`, `deployment`, `secret`. Extension kinds use their lower-cased Kind.
+- `type` is one of `agent`, `mcpserver`, `skill`, `prompt`, `plugin`, `model`, `runtime`, `deployment`, `secret`. Extension kinds use their lower-cased Kind. Every kind is checked; there is no list of covered kinds.
 - `tag` is present for tagged kinds when the operation names a tag.
 - For `list`, `id` is `<namespace>/*`, or `*` across all namespaces.
 - The admin check uses `{"type": "registry", "id": "agentregistry"}`.
+- The audit log is `{"type": "audit_log", "id": "agentregistry", "properties": {"name": "agentregistry", "filters": {...}}}`. `filters` holds the query filters the caller set (`actor`, `action`, `outcome`, `kind`, `namespace`, `name`), so a policy can allow a scoped view.
+- A held change is `{"type": "approval_request", "id": "<request id>", "properties": {"name": "<request id>", "requester_sub": "...", "requester_iss": "...", "verb": "apply|delete", "status": "...", "target": {"kind": "...", "namespace": "...", "name": "...", "tag": "..."}}}`. Their collection is `{"type": "approval_request", "id": "*"}`.
 - Rego policies in the policy repository use `{"type": "policy", "id": "<policy>", "properties": {"name": "<policy>"}}`, with `read` (view, and the editor's tools) and `apply` (publish a pull request). See [policies](../policies.md).
 
 ## Context

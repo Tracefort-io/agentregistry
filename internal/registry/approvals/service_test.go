@@ -200,12 +200,18 @@ func (a *applier) fn(verb string) func(context.Context, v1alpha1.Object) arv0.Ap
 
 func newService(t *testing.T, ars *fakeARS, a *applier) (*Service, *memStore) {
 	t.Helper()
+	return newServiceWith(t, ars, a, &fakeAuthorizer{})
+}
+
+// newServiceWith is newService with the authorizer given; nil wires none.
+func newServiceWith(t *testing.T, ars *fakeARS, a *applier, authorizer Authorizer) (*Service, *memStore) {
+	t.Helper()
 	pdp, err := authzen.New(authzen.Config{BaseURL: ars.srv.URL})
 	require.NoError(t, err)
 	client, err := NewARSClient(pdp, ars.srv.URL, authzen.StaticToken("registry-token"), nil)
 	require.NoError(t, err)
 	store := newMemStore()
-	s, err := New(Config{Store: store, ARS: client})
+	s, err := New(Config{Store: store, ARS: client, Authorizer: authorizer})
 	require.NoError(t, err)
 	if a.result == "" {
 		a.result = arv0.ApplyStatusCreated
@@ -217,6 +223,54 @@ func newService(t *testing.T, ars *fakeARS, a *applier) (*Service, *memStore) {
 var carol = auth.Principal{Subject: "carol-sub", Issuer: "https://idp", Username: "carol", Roles: []string{"registry-writer"}}
 
 func carolCtx() context.Context { return auth.AuthSessionTo(context.Background(), session{carol}) }
+
+func ctxAs(p auth.Principal) context.Context {
+	return auth.AuthSessionTo(context.Background(), session{p})
+}
+
+var (
+	dave  = auth.Principal{Subject: "dave-sub", Issuer: "https://idp", Username: "dave", Roles: []string{"registry-writer"}}
+	admin = auth.Principal{Subject: "alice-sub", Issuer: "https://idp", Username: "alice", Roles: []string{"registry-admin"}}
+)
+
+// fakeAuthorizer answers with decide (nil decide permits) and records each
+// question.
+type fakeAuthorizer struct {
+	mu     sync.Mutex
+	decide func(p auth.Principal, verb auth.PermissionAction, res auth.Resource) error
+	calls  []authzCall
+}
+
+type authzCall struct {
+	verb auth.PermissionAction
+	res  auth.Resource
+}
+
+func (f *fakeAuthorizer) Check(ctx context.Context, verb auth.PermissionAction, res auth.Resource) error {
+	f.mu.Lock()
+	f.calls = append(f.calls, authzCall{verb, res})
+	f.mu.Unlock()
+	if f.decide == nil {
+		return nil
+	}
+	var p auth.Principal
+	if s, ok := auth.AuthSessionFrom(ctx); ok && s != nil {
+		p = s.Principal()
+	}
+	return f.decide(p, verb, res)
+}
+
+var errDenied = fmt.Errorf("%w: denied by the test policy", auth.ErrForbidden)
+
+// requesterOrAdmin is today's rule written as a policy would: anyone may
+// list; the requester or a registry-admin may read and cancel.
+func requesterOrAdmin(p auth.Principal, verb auth.PermissionAction, res auth.Resource) error {
+	if verb == auth.PermissionActionList || slices.Contains(p.Roles, "registry-admin") ||
+		(res.Properties["requester_sub"] == p.Subject && res.Properties["requester_iss"] == p.Issuer) {
+		return nil
+	}
+	return errDenied
+}
 
 func deployment() *v1alpha1.Deployment {
 	d := &v1alpha1.Deployment{Metadata: v1alpha1.ObjectMeta{Namespace: "prod", Name: "bot"}}
@@ -406,22 +460,22 @@ func TestHeldDeleteAppliesTheDelete(t *testing.T) {
 
 func TestCancelAndVisibility(t *testing.T) {
 	ars := newFakeARS(t)
-	s, store := newService(t, ars, &applier{})
+	s, store := newServiceWith(t, ars, &applier{}, &fakeAuthorizer{decide: requesterOrAdmin})
 	id, _, err := s.Stage(carolCtx(), types.ApprovalStageInput{Verb: "apply", Kind: v1alpha1.KindDeployment, Namespace: "prod", Name: "bot", Object: deployment(), Denial: approvalRequired(t)})
 	require.NoError(t, err)
 
-	_, err = s.Get(context.Background(), id, "dave-sub", false)
+	_, err = s.Get(ctxAs(dave), id)
 	require.ErrorIs(t, err, v1alpha1store.ErrApprovalNotFound, "someone else's request does not exist for them")
-	_, err = s.Get(context.Background(), id, "dave-sub", true)
+	_, err = s.Get(ctxAs(admin), id)
 	require.NoError(t, err, "an admin sees it")
-	_, err = s.Cancel(context.Background(), id, "dave-sub", false, "")
+	_, err = s.Cancel(ctxAs(dave), id, "")
 	require.ErrorIs(t, err, v1alpha1store.ErrApprovalNotFound)
 
-	r, err := s.Cancel(context.Background(), id, "carol-sub", false, "changed my mind")
+	r, err := s.Cancel(carolCtx(), id, "changed my mind")
 	require.NoError(t, err)
 	assert.Equal(t, v1alpha1store.ApprovalCancelled, r.Status)
 	assert.Equal(t, v1alpha1store.ApprovalCancelled, store.status(id))
-	_, err = s.Cancel(context.Background(), id, "carol-sub", false, "")
+	_, err = s.Cancel(carolCtx(), id, "")
 	require.ErrorIs(t, err, ErrNotPending)
 }
 
@@ -434,13 +488,144 @@ func TestCancelNamesTheCaller(t *testing.T) {
 		return id
 	}
 
-	r, err := s.Cancel(carolCtx(), stage(), "carol-sub", false, "")
+	r, err := s.Cancel(carolCtx(), stage(), "")
 	require.NoError(t, err)
 	assert.Equal(t, "cancelled by carol", r.Detail, "the username, when the token has one")
 
-	r, err = s.Cancel(context.Background(), stage(), "carol-sub", false, "")
+	r, err = s.Cancel(ctxAs(auth.Principal{Subject: "carol-sub", Issuer: "https://idp"}), stage(), "")
 	require.NoError(t, err)
 	assert.Equal(t, "cancelled by carol-sub", r.Detail, "else the subject")
+}
+
+func TestHeldRequestsAskThePDP(t *testing.T) {
+	// stage holds one change per requester and returns its id.
+	stage := func(t *testing.T, s *Service, p auth.Principal, name string) string {
+		t.Helper()
+		id, _, err := s.Stage(ctxAs(p), types.ApprovalStageInput{Verb: "apply", Kind: v1alpha1.KindDeployment, Namespace: "prod", Name: name, Tag: "v1", Object: deployment(), Denial: approvalRequired(t)})
+		require.NoError(t, err)
+		return id
+	}
+
+	t.Run("list asks list on the collection, then read per row", func(t *testing.T) {
+		f := &fakeAuthorizer{decide: requesterOrAdmin}
+		s, _ := newServiceWith(t, newFakeARS(t), &applier{}, f)
+		carolID := stage(t, s, carol, "a")
+		stage(t, s, dave, "b")
+		f.calls = nil
+
+		rows, _, err := s.List(carolCtx(), true, nil, 50, "")
+		require.NoError(t, err)
+		require.Len(t, rows, 1, "dave's request is dropped: the policy denies carol reading it")
+		assert.Equal(t, carolID, rows[0].ID)
+		require.Len(t, f.calls, 3)
+		assert.Equal(t, authzCall{auth.PermissionActionList, auth.Resource{Type: "approval_request", Name: "*"}}, f.calls[0])
+		assert.Equal(t, auth.PermissionActionRead, f.calls[1].verb)
+		assert.Equal(t, auth.PermissionActionRead, f.calls[2].verb)
+
+		rows, _, err = s.List(ctxAs(admin), true, nil, 50, "")
+		require.NoError(t, err)
+		assert.Len(t, rows, 2, "an admin reads both")
+	})
+
+	t.Run("all=false queries only the caller's own", func(t *testing.T) {
+		f := &fakeAuthorizer{}
+		s, _ := newServiceWith(t, newFakeARS(t), &applier{}, f)
+		stage(t, s, carol, "a")
+		stage(t, s, dave, "b")
+		rows, _, err := s.List(carolCtx(), false, nil, 50, "")
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, "carol-sub", rows[0].RequesterSubject)
+		rows, _, err = s.List(carolCtx(), true, nil, 50, "")
+		require.NoError(t, err)
+		assert.Len(t, rows, 2, "all=true widens the query; the permitting policy lets both through")
+	})
+
+	t.Run("the resource sent for a held request", func(t *testing.T) {
+		f := &fakeAuthorizer{}
+		s, _ := newServiceWith(t, newFakeARS(t), &applier{}, f)
+		id := stage(t, s, carol, "bot")
+		f.calls = nil
+		_, err := s.Get(carolCtx(), id)
+		require.NoError(t, err)
+		require.Len(t, f.calls, 1)
+		assert.Equal(t, authzCall{auth.PermissionActionRead, auth.Resource{Type: "approval_request", Name: id, Properties: map[string]any{
+			"requester_sub": "carol-sub", "requester_iss": "https://idp", "verb": "apply", "status": v1alpha1store.ApprovalPending,
+			"target": map[string]any{"kind": v1alpha1.KindDeployment, "namespace": "prod", "name": "bot", "tag": "v1"},
+		}}}, f.calls[0])
+	})
+
+	t.Run("list denied", func(t *testing.T) {
+		f := &fakeAuthorizer{decide: func(auth.Principal, auth.PermissionAction, auth.Resource) error { return errDenied }}
+		s, _ := newServiceWith(t, newFakeARS(t), &applier{}, f)
+		_, _, err := s.List(carolCtx(), false, nil, 50, "")
+		require.ErrorIs(t, err, auth.ErrForbidden)
+	})
+
+	t.Run("a read that fails without a denial fails the list", func(t *testing.T) {
+		unavailable := pepUnavailable(t)
+		f := &fakeAuthorizer{decide: func(_ auth.Principal, verb auth.PermissionAction, _ auth.Resource) error {
+			if verb == auth.PermissionActionRead {
+				return unavailable
+			}
+			return nil
+		}}
+		s, _ := newServiceWith(t, newFakeARS(t), &applier{}, f)
+		stage(t, s, carol, "a")
+		_, _, err := s.List(carolCtx(), false, nil, 50, "")
+		require.Error(t, err)
+		assert.Equal(t, http.StatusServiceUnavailable, authz.StatusOf(err), "a PDP outage is not a denial")
+	})
+
+	t.Run("get denied is not found", func(t *testing.T) {
+		s, _ := newServiceWith(t, newFakeARS(t), &applier{}, &fakeAuthorizer{decide: requesterOrAdmin})
+		id := stage(t, s, carol, "a")
+		_, err := s.Get(ctxAs(dave), id)
+		require.ErrorIs(t, err, v1alpha1store.ErrApprovalNotFound)
+	})
+
+	t.Run("cancel denied after a permitted read", func(t *testing.T) {
+		f := &fakeAuthorizer{decide: func(_ auth.Principal, verb auth.PermissionAction, _ auth.Resource) error {
+			if verb == auth.PermissionActionCancel {
+				return errDenied
+			}
+			return nil
+		}}
+		s, store := newServiceWith(t, newFakeARS(t), &applier{}, f)
+		id := stage(t, s, carol, "a")
+		_, err := s.Cancel(carolCtx(), id, "")
+		require.ErrorIs(t, err, auth.ErrForbidden)
+		assert.Equal(t, v1alpha1store.ApprovalPending, store.status(id), "the request stays held")
+	})
+
+	t.Run("no authorizer refuses", func(t *testing.T) {
+		s, store := newServiceWith(t, newFakeARS(t), &applier{}, nil)
+		id := stage(t, s, carol, "a")
+		_, _, err := s.List(carolCtx(), false, nil, 50, "")
+		require.ErrorIs(t, err, ErrForbidden)
+		_, err = s.Get(carolCtx(), id)
+		require.ErrorIs(t, err, v1alpha1store.ErrApprovalNotFound)
+		_, err = s.Cancel(carolCtx(), id, "")
+		require.ErrorIs(t, err, v1alpha1store.ErrApprovalNotFound)
+		assert.Equal(t, v1alpha1store.ApprovalPending, store.status(id))
+	})
+}
+
+// pepUnavailable is the PEP's error when the PDP cannot be reached.
+func pepUnavailable(t *testing.T) error {
+	t.Helper()
+	pep, err := authz.New(authz.Config{Client: downDecider{}})
+	require.NoError(t, err)
+	err = pep.Check(context.Background(), session{carol}, auth.PermissionActionRead, auth.Resource{Type: "approval_request", Name: "x"})
+	require.Equal(t, http.StatusServiceUnavailable, authz.StatusOf(err))
+	return err
+}
+
+// downDecider fails every decision.
+type downDecider struct{ stubDecider }
+
+func (downDecider) Evaluate(context.Context, authzen.EvaluationRequest) (authzen.EvaluationResponse, error) {
+	return authzen.EvaluationResponse{}, errors.New("pdp down")
 }
 
 func TestARSClientStaysOnThePDP(t *testing.T) {

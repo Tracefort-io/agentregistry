@@ -32,17 +32,6 @@ func TestNew_RequiresClient(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestAuthorizers_CoverKinds(t *testing.T) {
-	p := newPEP(t, newMockPDP(nil), func(c *Config) { c.ExtraKinds = []string{"Widget"} })
-	hooks := p.Authorizers()
-	filters := p.ListFilters()
-	for _, kind := range append(append([]string{}, BuiltinKinds...), "Widget") {
-		assert.NotNil(t, hooks[kind], kind)
-		assert.NotNil(t, filters[kind], kind)
-	}
-	assert.Len(t, hooks, len(BuiltinKinds)+1)
-}
-
 func TestAuthorize_KindVerbMapping(t *testing.T) {
 	type tc struct {
 		verb, tag          string
@@ -70,7 +59,7 @@ func TestAuthorize_KindVerbMapping(t *testing.T) {
 				if c.verb != "list" {
 					in.Name = "thing"
 				}
-				require.NoError(t, p.Authorizers()[kind](userCtx(alice()), in))
+				require.NoError(t, p.Authorize(userCtx(alice()), in))
 				require.Len(t, pdp.evals, 1)
 				req := pdp.evals[0]
 				assert.Equal(t, c.wantAction, req.Action.Name)
@@ -105,7 +94,8 @@ func TestAuthorize_StatusMapping(t *testing.T) {
 		{name: "deny delete is 403", ctx: userCtx(alice()), verb: "delete", decide: deny, wantStatus: 403, wantIs: auth.ErrForbidden, wantCalls: 1},
 		{name: "pdp failure on get is 503", ctx: userCtx(alice()), verb: "get", pdpErr: errPDPDown, wantStatus: 503, wantIs: auth.ErrForbidden, wantCalls: 1},
 		{name: "pdp failure on apply is 503", ctx: userCtx(alice()), verb: "apply", pdpErr: errPDPDown, wantStatus: 503, wantIs: errPDPDown, wantCalls: 1},
-		{name: "unknown verb is 403", ctx: userCtx(alice()), verb: "patch", wantStatus: 403, wantIs: auth.ErrForbidden},
+		{name: "other operation permitted by the PDP", ctx: userCtx(alice()), verb: "revoke", wantCalls: 1},
+		{name: "other operation denied is 403", ctx: userCtx(alice()), verb: "revoke", decide: deny, wantStatus: 403, wantIs: auth.ErrForbidden, wantCalls: 1},
 		{name: "no session is 401", ctx: context.Background(), verb: "get", wantStatus: 401, wantIs: auth.ErrUnauthenticated},
 		{name: "unauthenticated principal is 401", ctx: userCtx(auth.Principal{Subject: "x"}), verb: "get", wantStatus: 401, wantIs: auth.ErrUnauthenticated},
 		{name: "system session skips pdp", ctx: auth.WithSystemContext(context.Background()), verb: "delete", decide: deny},
@@ -133,6 +123,21 @@ func TestAuthorize_StatusMapping(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An operation other than get, list, apply and delete reaches the PDP under
+// its own name, on the single resource.
+func TestAuthorize_OtherOperationAskedAsItself(t *testing.T) {
+	pdp := newMockPDP(nil)
+	p := newPEP(t, pdp, nil)
+	require.NoError(t, p.Authorize(userCtx(alice()), types.AuthorizeInput{
+		Verb: "revoke", Kind: v1alpha1.KindAgent, Namespace: "team", Name: "a", Tag: "1.0.0"}))
+	require.Len(t, pdp.evals, 1)
+	req := pdp.evals[0]
+	assert.Equal(t, "revoke", req.Action.Name)
+	assert.Equal(t, "agent", req.Resource.Type)
+	assert.Equal(t, "team/a", req.Resource.ID)
+	assert.Equal(t, "1.0.0", req.Resource.Properties["tag"])
 }
 
 // The batch apply endpoint returns err.Error() to the caller, so a PDP

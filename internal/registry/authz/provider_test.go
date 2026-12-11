@@ -28,6 +28,8 @@ func TestCheck_Mapping(t *testing.T) {
 		{auth.PermissionActionEdit, auth.PermissionArtifactTypePrompt, "team/p", "apply", "prompt"},
 		{auth.PermissionActionDelete, auth.PermissionArtifactTypeServer, "team/m", "delete", "mcpserver"},
 		{auth.PermissionActionDeploy, auth.PermissionArtifactTypeRuntime, "team/r", "deploy", "runtime"},
+		{auth.PermissionActionList, auth.PermissionArtifactTypeAgent, "team/*", "list", "agent"},
+		{auth.PermissionActionCancel, auth.PermissionArtifactTypeAgent, "team/a", "cancel", "agent"},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.verb)+"/"+string(tt.typ), func(t *testing.T) {
@@ -57,7 +59,8 @@ func TestCheck_Outcomes(t *testing.T) {
 		{name: "permit", session: userSession{p: alice()}, verb: auth.PermissionActionRead},
 		{name: "deny is 403", session: userSession{p: alice()}, verb: auth.PermissionActionRead, decide: deny, wantStatus: 403, wantIs: auth.ErrForbidden},
 		{name: "pdp failure is 503", session: userSession{p: alice()}, verb: auth.PermissionActionRead, pdpErr: errPDPDown, wantStatus: 503, wantIs: auth.ErrForbidden},
-		{name: "unknown action", session: userSession{p: alice()}, verb: "frobnicate", wantStatus: 403, wantIs: auth.ErrForbidden},
+		{name: "other permission permitted by the PDP", session: userSession{p: alice()}, verb: "frobnicate"},
+		{name: "other permission denied is 403", session: userSession{p: alice()}, verb: "frobnicate", decide: deny, wantStatus: 403, wantIs: auth.ErrForbidden},
 		{name: "nil session", session: nil, verb: auth.PermissionActionRead, wantStatus: 401, wantIs: auth.ErrUnauthenticated},
 		{name: "system", session: &auth.SystemSession{}, verb: auth.PermissionActionDelete, decide: deny},
 		{name: "public denied", session: &auth.PublicSession{}, verb: auth.PermissionActionRead, decide: deny, wantStatus: 403, wantIs: auth.ErrForbidden},
@@ -75,6 +78,19 @@ func TestCheck_Outcomes(t *testing.T) {
 			assert.ErrorIs(t, err, tt.wantIs)
 		})
 	}
+}
+
+// Resource properties reach the PDP; the name and namespace from Name win.
+func TestCheck_ResourceProperties(t *testing.T) {
+	pdp := newMockPDP(nil)
+	p := newPEP(t, pdp, nil)
+	require.NoError(t, p.Check(context.Background(), userSession{p: alice()}, auth.PermissionActionRead,
+		auth.Resource{Name: "team/a", Type: "policy", Properties: map[string]any{"status": "pending", "name": "spoofed"}}))
+	require.Len(t, pdp.evals, 1)
+	props := pdp.evals[0].Resource.Properties
+	assert.Equal(t, "pending", props["status"])
+	assert.Equal(t, "a", props["name"])
+	assert.Equal(t, "team", props["namespace"])
 }
 
 func TestIsRegistryAdmin(t *testing.T) {

@@ -18,7 +18,7 @@ The registry decides nothing about approvals itself. Every control is a Rego rul
 
 An approval is bound to the subject, the action, the resource and the document's SHA-256 (`context.document_sha256`). The registry can apply only the document that was reviewed; any other content is refused as `out_of_scope`.
 
-The requester follows the request under Approvals (`GET /v0/approvals`), and can withdraw it while it's pending (`POST /v0/approvals/{id}/cancel`).
+The requester follows the request under Approvals (`GET /v0/approvals`), and can withdraw it while it's pending (`POST /v0/approvals/{id}/cancel`). Who may see and withdraw which requests is the PDP's decision: `read` and `cancel` on `approval_request` ([contract](auth/authzen-contract.md)).
 
 | Request status | Meaning |
 | --- | --- |

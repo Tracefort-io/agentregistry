@@ -33,15 +33,6 @@ type CandidateLister interface {
 	ListIDs(ctx context.Context, kind, namespace string, limit int) ([]ResourceID, error)
 }
 
-// ListFilters returns one list filter per covered kind.
-func (p *PEP) ListFilters() map[string]types.ListFilter {
-	out := make(map[string]types.ListFilter, len(p.kinds))
-	for _, kind := range p.kinds {
-		out[kind] = p.ListFilter
-	}
-	return out
-}
-
 // ListFilter authorizes `list` on the kind, collects the rows the caller
 // may `read` (Resource Search when the PDP advertises it, else evaluations
 // over at most ListMax candidates) and returns them as a parameterized

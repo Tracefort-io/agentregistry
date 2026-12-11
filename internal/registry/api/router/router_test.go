@@ -312,10 +312,10 @@ func TestNewHumaAPIRegistersEveryOptionalRoute(t *testing.T) {
 	require.NotPanics(t, func() {
 		_, err = NewHumaAPI(&config.Config{}, mux, metrics, &arv0.VersionBody{}, nil, nil,
 			&RouteOptions{
-				Stores:          everyKind(),
-				AuditLister:     emptyAuditLister{},
-				IsRegistryAdmin: func(context.Context) bool { return true },
-				PoliciesAPI:     stubPolicies{},
+				Stores:      everyKind(),
+				AuditLister: emptyAuditLister{},
+				Authorizer:  &auth.Authorizer{Authz: auth.NewPublicAuthzProvider()}, // permits every check
+				PoliciesAPI: stubPolicies{},
 			},
 			nil,
 		)

@@ -1,6 +1,6 @@
 # Pending issues
 
-Open work and known problems in this repository. Remove an entry when it's fixed, and say in the commit which one it closes. Last updated 2026-12-08.
+Open work and known problems in this repository. Remove an entry when it's fixed, and say in the commit which one it closes. Last updated 2026-12-11.
 
 ## In progress
 
@@ -17,9 +17,9 @@ Not tested there: a held Deployment (Rego tests only), expiry after `task_ttl`, 
 Known flaws:
 
 - **Duplicated status:** the registry's `approval_requests` table keeps a copy of each request's status, which the access request service already tracks. The registry needs only the held document and the requester.
-- **A decision in code, not Rego:** who may see or withdraw a held change under `/v0/approvals` (the requester or an admin) is decided in the registry's code, not by OPA (`ars_caller`).
 - **Decisions missing from the audit log:** the registry records a held change (`request-approval`) and the approved apply, but not who approved, denied or withdrew it. The PDP records those as OpenTelemetry logs, which reach nothing unless it has an OTLP endpoint.
 - **Reference policy's data path:** [approvals.rego](docs/auth/authzen/approvals.rego) reads `data.registry.*`, but a `data.json` in a policy repository's `authzen/` directory loads at `data.authzen.registry`. The deployed policy had to be adapted.
+- *Docs:* **Reference policy lacks the audit-log and held-change rules:** [registry.rego](docs/auth/authzen/registry.rego) has no rule for `audit_log` or `approval_request`, so under it nobody but an admin can read the audit log, and requesters can't see their own held changes. The deployed policy has them (policy repository v14, `registry.rego` and `held_changes_test.rego`).
 - *Platform:* **A refusal before holding isn't audited as such:** when the check before holding refuses a writer's change (a version conflict, a deleted version, an invalid document), the audit log records only the PDP's `denied` ("approval required"); the refusal itself, which the writer receives as `failed`, isn't recorded. Seen on 2026-12-08 (audit row 220).
 - *Platform:* **Self-decision answers 404:** on 2026-12-03 a writer deciding their own request got `404 approval request not found`; on 2026-11-19 the same case was recorded as `403`. Not investigated.
 
@@ -73,7 +73,11 @@ Found while testing step 2 on the k3s cluster, 2026-12-03 and 2026-12-04.
 
 ### 4c. The control-plane trigger depends on the connection's search path (platform)
 
-Migration 009's trigger function `record_control_plane_event` inserts into `control_plane_events` without a schema name and without its own `search_path`, so an insert into `agents` (or another source table) fails with `relation "control_plane_events" does not exist` on any connection whose search path doesn't include the registry's schema. The upgrade orchestrator avoids it by copying legacy data before migration 009 is applied; a test that applied all migrations first hit it (item 11a).
+Migration 009's trigger function `record_control_plane_event` inserts into `control_plane_events` without a schema name and without its own `search_path`, so an insert into `agents` (or another source table) fails with `relation "control_plane_events" does not exist` on any connection whose search path doesn't include the registry's schema. The upgrade orchestrator avoids it by copying legacy data before migration 009 is applied.
+
+### 4d. Doubled prefix in a batch-apply refusal (platform)
+
+When `POST /v0/apply` refuses a kind that has no authorization check, the per-document error reads `forbidden: forbidden: no authorizer wired for kind "…"`: the stage prefix is added to a message that already starts with `forbidden:` (`pkg/registry/resource/apply.go`).
 
 ## Gaps
 
@@ -112,10 +116,6 @@ Only Keycloak has been tested; Entra ID hasn't. [test/authe2e](test/authe2e/READ
 
 - **Go version:** with Go 1.27 installed, the pinned golangci-lint can't read the standard library. Run `GOTOOLCHAIN=go1.26.9 make lint`.
 - **Network-dependent test:** `TestValidateNPM_RealPackages` calls the real npm registry and fails when DNS or the network is unavailable.
-
-### 11a. Failing test (test)
-
-- *Test:* **`TestRunOSS_AtVersionFloorProceeds`** (`test/integration/database/legacymigrate_oss_integration_test.go`) fails with `relation "control_plane_events" does not exist`. Its helper `applyOSSSchema` says it brings the schema "up to 001" but calls `mg.Up()`, which applies every migration, so migration 009's trigger exists during the legacy copy (item 4c). The orchestrator applies only 001 before the copy (`pkg/registry/database/orchestrator/orchestrator.go`). Confirmed by reproduction on 2026-12-07 (the kept test database was at migration 22 with the trigger installed). Failed the same way before data model step 2.
 
 ## Roadmap
 
@@ -167,6 +167,10 @@ Agents:
 - **Image digest not shown:** the digest recorded for a version (`agent_images`: pinned, resolved or unresolved, with the reason) appears neither in the UI nor in the API.
 - **Raw tab repeats the newest version:** before a version is picked, the Raw tab prints the page's grouping object (the newest version plus `tagCount` and `allTags`, which contains the newest version again) instead of one version (`ui/components/agent-detail.tsx`, grouping in `ui/app/page.tsx`).
 - **Workload identity not shown:** an agent's SPIFFE ID, or its Deployment's ID prefix (`deployment_identity_events`), appears neither in the UI nor in the API; it can only be seen in SPIRE, logs or the database.
+
+Audit log:
+
+- **Menu shown to admins only:** the "Audit log" link is shown only when `GET /v0/me` reports the caller as admin (`ui/components/navigation.tsx:29-31`). Who may list the audit log is now OPA's decision (`list` on `audit_log`), so a non-admin the policy allows can open `/audit` but sees no link. `GET /v0/me` would need to ask `list` on `audit_log`.
 
 Deployed:
 

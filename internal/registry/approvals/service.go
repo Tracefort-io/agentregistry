@@ -38,12 +38,18 @@ type Store interface {
 	StuckApplyingBefore(ctx context.Context, t time.Time, limit int) ([]v1alpha1store.ApprovalRequest, error)
 }
 
+// Authorizer asks the PDP; auth.Authorizer implements it.
+type Authorizer interface {
+	Check(ctx context.Context, verb auth.PermissionAction, resource auth.Resource) error
+}
+
 // Service is the approvals component: it implements types.ApprovalStager
 // for the apply endpoint, follows requests, and applies approved changes.
 type Service struct {
 	store  Store
 	ars    *ARSClient
 	audit  audit.Recorder
+	authz  Authorizer
 	scheme *v1alpha1.Scheme
 	// callback, when set, is sent with every submission.
 	callback *Callback
@@ -63,6 +69,9 @@ type Config struct {
 	// CallbackURL, when set, is where the access request service reports
 	// that a request ended (it must be https).
 	CallbackURL string
+	// Authorizer decides who may list, see and cancel held requests. Nil
+	// refuses everyone.
+	Authorizer Authorizer
 }
 
 // New returns a Service. Bind must be called before it applies anything.
@@ -70,7 +79,7 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Store == nil || cfg.ARS == nil {
 		return nil, errors.New("approvals: a store and an access request client are required")
 	}
-	s := &Service{store: cfg.Store, ars: cfg.ARS, audit: cfg.Audit, scheme: v1alpha1.Default, now: time.Now}
+	s := &Service{store: cfg.Store, ars: cfg.ARS, audit: cfg.Audit, authz: cfg.Authorizer, scheme: v1alpha1.Default, now: time.Now}
 	if cfg.CallbackURL != "" {
 		s.callback = &Callback{Endpoint: cfg.CallbackURL}
 	}
@@ -360,32 +369,88 @@ func (s session) Principal() auth.Principal { return s.p }
 // ErrForbidden is a caller acting on a request that is not theirs.
 var ErrForbidden = errors.New("not permitted")
 
-// List returns held requests: the caller's own, or every request for an
-// admin (all=true).
-func (s *Service) List(ctx context.Context, subject string, all bool, statuses []string, limit int, cursor string) ([]v1alpha1store.ApprovalRequest, string, error) {
-	q := v1alpha1store.ApprovalQuery{Statuses: statuses, Limit: limit, Cursor: cursor}
-	if !all {
-		q.RequesterSubject = subject
-	}
-	return s.store.ListApprovalRequests(auth.WithSystemContext(ctx), q)
+// approvalResourceType is the AuthZEN resource type of a held request.
+const approvalResourceType = "approval_request"
+
+// approvalResource is a held request as an AuthZEN resource. The held
+// record's identity is under target, since name is the request id.
+func approvalResource(r v1alpha1store.ApprovalRequest) auth.Resource {
+	var requester storedPrincipal
+	_ = json.Unmarshal(r.Requester, &requester) // stored by Stage; an unreadable one leaves iss empty
+	return auth.Resource{Type: approvalResourceType, Name: r.ID, Properties: map[string]any{
+		"requester_sub": r.RequesterSubject, "requester_iss": requester.Issuer,
+		"verb": r.Verb, "status": r.Status,
+		"target": map[string]any{"kind": r.Kind, "namespace": r.Namespace, "name": r.Name, "tag": r.Tag},
+	}}
 }
 
-// Get returns one held request to its requester or an admin.
-func (s *Service) Get(ctx context.Context, id, subject string, admin bool) (v1alpha1store.ApprovalRequest, error) {
+func (s *Service) authorize(ctx context.Context, verb auth.PermissionAction, res auth.Resource) error {
+	if s.authz == nil {
+		return ErrForbidden
+	}
+	return s.authz.Check(ctx, verb, res)
+}
+
+// denied reports a PDP denial, as opposed to a failure to decide. Every
+// denial matches auth.ErrForbidden; the PEP's "PDP unavailable" (503) does
+// too, so it is excluded. Unauthenticated (401) never matches.
+func denied(err error) bool {
+	if errors.Is(err, ErrForbidden) {
+		return true
+	}
+	return errors.Is(err, auth.ErrForbidden) && authz.StatusOf(err) != http.StatusServiceUnavailable
+}
+
+// List returns the held requests the PDP lets the caller read: the caller's
+// own, or every request when all is set, filtered row by row. A page can
+// hold fewer than limit rows; the cursor follows the database.
+func (s *Service) List(ctx context.Context, all bool, statuses []string, limit int, cursor string) ([]v1alpha1store.ApprovalRequest, string, error) {
+	if err := s.authorize(ctx, auth.PermissionActionList, auth.Resource{Type: approvalResourceType, Name: "*"}); err != nil {
+		return nil, "", err
+	}
+	q := v1alpha1store.ApprovalQuery{Statuses: statuses, Limit: limit, Cursor: cursor}
+	if !all {
+		q.RequesterSubject = callerSubject(ctx)
+	}
+	rows, next, err := s.store.ListApprovalRequests(auth.WithSystemContext(ctx), q)
+	if err != nil {
+		return nil, "", err
+	}
+	kept := rows[:0]
+	for _, r := range rows {
+		switch err := s.authorize(ctx, auth.PermissionActionRead, approvalResource(r)); {
+		case err == nil:
+			kept = append(kept, r)
+		case !denied(err):
+			return nil, "", err
+		}
+	}
+	return kept, next, nil
+}
+
+// Get returns one held request the PDP lets the caller read; any other is
+// not found.
+func (s *Service) Get(ctx context.Context, id string) (v1alpha1store.ApprovalRequest, error) {
 	r, err := s.store.GetApprovalRequest(auth.WithSystemContext(ctx), id)
 	if err != nil {
 		return r, err
 	}
-	if !admin && r.RequesterSubject != subject {
-		return v1alpha1store.ApprovalRequest{}, v1alpha1store.ErrApprovalNotFound
+	if err := s.authorize(ctx, auth.PermissionActionRead, approvalResource(r)); err != nil {
+		if denied(err) {
+			return v1alpha1store.ApprovalRequest{}, v1alpha1store.ErrApprovalNotFound
+		}
+		return v1alpha1store.ApprovalRequest{}, err
 	}
 	return r, nil
 }
 
-// Cancel withdraws a pending request, for its requester or an admin.
-func (s *Service) Cancel(ctx context.Context, id, subject string, admin bool, reason string) (v1alpha1store.ApprovalRequest, error) {
-	r, err := s.Get(ctx, id, subject, admin)
+// Cancel withdraws a pending request the PDP lets the caller cancel.
+func (s *Service) Cancel(ctx context.Context, id, reason string) (v1alpha1store.ApprovalRequest, error) {
+	r, err := s.Get(ctx, id)
 	if err != nil {
+		return r, err
+	}
+	if err := s.authorize(ctx, auth.PermissionActionCancel, approvalResource(r)); err != nil {
 		return r, err
 	}
 	if r.Status != v1alpha1store.ApprovalPending {
@@ -394,8 +459,16 @@ func (s *Service) Cancel(ctx context.Context, id, subject string, admin bool, re
 	if _, err := s.ars.Cancel(ctx, r.StatusEndpoint, reason); err != nil {
 		return r, err
 	}
-	s.finish(auth.WithSystemContext(ctx), r, v1alpha1store.ApprovalCancelled, "cancelled by "+callerName(ctx, subject))
+	s.finish(auth.WithSystemContext(ctx), r, v1alpha1store.ApprovalCancelled, "cancelled by "+callerName(ctx, callerSubject(ctx)))
 	return s.store.GetApprovalRequest(auth.WithSystemContext(ctx), id)
+}
+
+// callerSubject is the signed-in caller's subject, or "" without one.
+func callerSubject(ctx context.Context) string {
+	if session, ok := auth.AuthSessionFrom(ctx); ok && session != nil {
+		return session.Principal().Subject
+	}
+	return ""
 }
 
 // callerName names the caller in a request's detail: their username, or

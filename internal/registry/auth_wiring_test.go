@@ -96,7 +96,7 @@ func TestBuildAuthRequiredRejectsBadIssuers(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestApplyHooksCoversEveryStoreKind(t *testing.T) {
+func TestApplyHooksWiresOneDefaultCheck(t *testing.T) {
 	w, err := buildAuth(context.Background(), requiredAuthConfig(), types.AppOptions{})
 	require.NoError(t, err)
 
@@ -109,11 +109,14 @@ func TestApplyHooksCoversEveryStoreKind(t *testing.T) {
 
 	require.NoError(t, w.applyHooks(&options, stores, nil))
 
-	for _, kind := range append([]string{"Widget"}, authz.BuiltinKinds...) {
-		assert.Contains(t, options.Authorizers, kind)
-		assert.Contains(t, options.ListFilters, kind)
-	}
-	// A hook set in AppOptions wins over the PEP's.
+	require.NotNil(t, options.DefaultAuthorizer)
+	require.NotNil(t, options.DefaultListFilter)
+	// The default is the PEP: without a session it refuses as unauthenticated.
+	require.ErrorIs(t, options.DefaultAuthorizer(context.Background(), types.AuthorizeInput{Verb: "get", Kind: "Widget"}),
+		auth.ErrUnauthenticated)
+	_, _, err = options.DefaultListFilter(context.Background(), types.AuthorizeInput{Verb: "list", Kind: "Widget"})
+	require.ErrorIs(t, err, auth.ErrUnauthenticated)
+	// A per-kind hook set in AppOptions stays as an override.
 	assert.NoError(t, options.Authorizers[v1alpha1.KindAgent](context.Background(), types.AuthorizeInput{}),
 		"override must be kept; the PEP would return 401 without a session")
 }

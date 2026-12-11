@@ -244,10 +244,14 @@ type AppOptions struct {
 	// (v1alpha1.KindAgent, v1alpha1.KindMCPServer, etc.). Downstream
 	// builds wire their RBAC engine here so reader / publisher / admin
 	// gates fire on the OSS-registered Agent / MCPServer / Skill /
-	// Prompt / Runtime / Deployment endpoints. Missing keys behave
-	// like "no per-kind gate" — the resource handler's default permits
-	// the call, with API-level authn middleware still applying.
+	// Prompt / Runtime / Deployment endpoints. A kind without an
+	// entry uses DefaultAuthorizer. Once Authorizers or DefaultAuthorizer is
+	// set, a kind with neither is refused (fail closed); with both unset,
+	// nothing is checked.
 	Authorizers map[string]Authorizer
+
+	// DefaultAuthorizer gates every kind without an entry in Authorizers.
+	DefaultAuthorizer Authorizer
 
 	// ListFilters injects per-kind ExtraWhere predicates into
 	// list queries. Use this for row-level visibility (e.g. RBAC
@@ -256,6 +260,10 @@ type AppOptions struct {
 	// passed straight through to v1alpha1store.ListOpts.ExtraWhere /
 	// ExtraArgs — see that docstring for placeholder rules.
 	ListFilters map[string]ListFilter
+
+	// DefaultListFilter filters lists of every kind without an entry in
+	// ListFilters, under the same fail-closed rule.
+	DefaultListFilter ListFilter
 
 	// PostUpserts run after the generic resource handler PUTs a
 	// row, per kind. Downstream applications wire this for kinds that need

@@ -4,7 +4,7 @@ Who may do what, per endpoint. The default build enforces nothing (the public pr
 
 ## With `AGENT_REGISTRY_AUTH_MODE=required` (AuthZEN)
 
-The built-in mode authenticates JWTs from the configured issuers and asks an AuthZEN 1.0 PDP through the per-kind `Authorizers` and `ListFilters`. It sends these requests; [authzen-contract.md](authzen-contract.md) has the full shapes.
+The built-in mode authenticates JWTs from the configured issuers and asks an AuthZEN 1.0 PDP through one check and one list filter for every kind (integrators may override them per kind). It sends these requests; [authzen-contract.md](authzen-contract.md) has the full shapes.
 
 | Operation | HTTP | AuthZEN action on resource | Denied |
 | --- | --- | --- | --- |
@@ -15,8 +15,9 @@ The built-in mode authenticates JWTs from the configured issuers and asks an Aut
 | Apply a Deployment | `PUT /v0/deployments/{name}`, `POST /v0/apply` | `deploy` on the target, `read` on the Runtime, `apply` on the Deployment, `read` on its Model and every `deploymentRefs` entry | `403` |
 | Deployment logs | `GET /v0/deployments/{name}/logs` | `read` on `deployment` `<ns>/<name>` | `404` |
 | Caller's permissions | `GET /v0/me` | `admin` on `registry`, and every kind's actions on `<ns>/*` | needs a token |
-| Audit log | `GET /v0/audit` | `admin` on `registry` | `403` |
-| Held changes | `GET /v0/approvals[/{id}]`, `POST /v0/approvals/{id}/cancel` | none: the requester's own, or all for `admin` on `registry` | `404` |
+| Audit log | `GET /v0/audit` | `list` on `audit_log` `agentregistry`, with the query filters | `403` |
+| Held changes | `GET /v0/approvals` | `list` on `approval_request` `*`, then `read` on each request | `403`; requests not readable are left out |
+| Held change | `GET /v0/approvals/{id}`, `POST /v0/approvals/{id}/cancel` | `read` on `approval_request` `<id>`; cancel also `cancel` | `404` (read), `403` (cancel) |
 | Review held changes | `GET /v0/approval-reviews[/{id}]`, `POST /v0/approval-reviews/{id}/decision` | The PDP's `ars_approver` rule, with the approver's own token | `403` |
 | List policies | `GET /v0/policies` | `read` on `policy` `<name>`, per policy | rows not readable are left out |
 | Read a policy | `GET /v0/policies/{name}`, `.../versions`, `.../diff`, `.../pending`, `.../status` | `read` on `policy` `<name>` | `403` |

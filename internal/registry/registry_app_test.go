@@ -536,4 +536,22 @@ func TestCrudPerKindHooksCopiesAuthorizeInput(t *testing.T) {
 
 	assert.Equal(t, want, gotAuthorizer)
 	assert.Equal(t, want, gotListFilter)
+
+	// The default check and list filter are adapted the same way.
+	var gotDefault, gotDefaultFilter types.AuthorizeInput
+	hooks = crudPerKindHooks(types.AppOptions{
+		DefaultAuthorizer: func(_ context.Context, got types.AuthorizeInput) error {
+			gotDefault = got
+			return nil
+		},
+		DefaultListFilter: func(_ context.Context, got types.AuthorizeInput) (string, []any, error) {
+			gotDefaultFilter = got
+			return "", nil, nil
+		},
+	})
+	require.NoError(t, hooks.DefaultAuthorizer(t.Context(), in))
+	_, _, err = hooks.DefaultListFilter(t.Context(), in)
+	require.NoError(t, err)
+	assert.Equal(t, want, gotDefault)
+	assert.Equal(t, want, gotDefaultFilter)
 }
