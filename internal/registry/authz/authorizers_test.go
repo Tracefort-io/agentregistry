@@ -275,8 +275,6 @@ func TestAuthorize_DeploymentApply(t *testing.T) {
 		{name: "pdp failure", obj: deployment(agentRef, runtimeRef), pdpErr: errPDPDown, wantStatus: 503, wantBatch: true},
 		{name: "short batch without deny", obj: deployment(agentRef, runtimeRef), shortBy: 1, wantStatus: 503, wantBatch: true},
 		{name: "nil object", obj: nil, wantStatus: 403},
-		{name: "target kind invalid", obj: deployment(v1alpha1.ResourceRef{Kind: "Skill", Name: "s"}, runtimeRef), wantStatus: 403},
-		{name: "runtime missing", obj: deployment(agentRef, v1alpha1.ResourceRef{}), wantStatus: 403},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

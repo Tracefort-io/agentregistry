@@ -40,6 +40,7 @@ export type AgentSpec = {
 export type ApplyResult = {
     apiVersion?: string;
     approvalRequest?: string;
+    code?: number;
     error?: string;
     kind?: string;
     name: string;
@@ -1272,9 +1273,9 @@ export type ApplyBatchData = {
 
 export type ApplyBatchErrors = {
     /**
-     * Error
+     * Error: every document failed with this code (per-document results), or the request itself was refused (problem details).
      */
-    default: ErrorModel;
+    default: ApplyResultsResponse;
 };
 
 export type ApplyBatchError = ApplyBatchErrors[keyof ApplyBatchErrors];
@@ -1284,6 +1285,10 @@ export type ApplyBatchResponses = {
      * OK
      */
     200: ApplyResultsResponse;
+    /**
+     * Multi-Status: the documents' outcomes differ; each result carries its code.
+     */
+    207: ApplyResultsResponse;
 };
 
 export type ApplyBatchResponse = ApplyBatchResponses[keyof ApplyBatchResponses];

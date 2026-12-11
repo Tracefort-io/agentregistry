@@ -108,24 +108,28 @@ func (c *Client) doJSON(req *http.Request, out any) error {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusNotFound {
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		if msg := extractAPIErrorMessage(errBody); msg != "" {
-			return fmt.Errorf("%w: %s", ErrNotFound, msg)
-		}
-		return ErrNotFound
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		if msg := extractAPIErrorMessage(errBody); msg != "" {
-			return fmt.Errorf("%s: %s", resp.Status, msg)
-		}
-		return fmt.Errorf("unexpected status: %s, %s", resp.Status, string(errBody))
+		return statusError(resp, errBody)
 	}
 	if out == nil {
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// statusError is the error for a non-2xx response with the given body.
+func statusError(resp *http.Response, errBody []byte) error {
+	if resp.StatusCode == http.StatusNotFound {
+		if msg := extractAPIErrorMessage(errBody); msg != "" {
+			return fmt.Errorf("%w: %s", ErrNotFound, msg)
+		}
+		return ErrNotFound
+	}
+	if msg := extractAPIErrorMessage(errBody); msg != "" {
+		return fmt.Errorf("%s: %s", resp.Status, msg)
+	}
+	return fmt.Errorf("unexpected status: %s, %s", resp.Status, string(errBody))
 }
 
 // extractAPIErrorMessage parses a Huma-style JSON error body and returns a
@@ -392,12 +396,35 @@ func (c *Client) applyBatch(ctx context.Context, method string, body []byte, opt
 		return nil, err
 	}
 	req = req.WithContext(ctx)
+	if method != http.MethodPost {
+		var out arv0.ApplyResultsResponse
+		if err := c.doJSON(req, &out); err != nil {
+			return nil, err
+		}
+		return out.Results, nil
+	}
 
-	var out arv0.ApplyResultsResponse
-	if err := c.doJSON(req, &out); err != nil {
+	// POST answers with per-document results on 200, on 207 when the
+	// documents' outcomes differ, and on the failures' status when every
+	// document failed. Any other response is a request-level failure.
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
 		return nil, err
 	}
-	return out.Results, nil
+	defer func() { _ = resp.Body.Close() }()
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read apply response: %w", err)
+	}
+	var out arv0.ApplyResultsResponse
+	if err := json.Unmarshal(respBody, &out); err == nil && out.Results != nil {
+		return out.Results, nil
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, statusError(resp, respBody[:min(len(respBody), 1024)])
+	}
+	return nil, fmt.Errorf("decode apply response: %s", string(respBody))
 }
 
 // =============================================================================

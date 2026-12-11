@@ -67,7 +67,6 @@ Registry records are immutable, and a delete now keeps the version and appends a
 
 Found while testing step 2 on the k3s cluster, 2026-12-03 and 2026-12-04.
 
-- *Platform:* **Unused 409 for Agents:** `mapApplyErrorToHuma` (`pkg/registry/resource/handler.go`) maps an immutable-version refusal to `409`, but Agents have no single-resource `PUT`; they're written only by `POST /v0/apply`, which reports every refusal inside `200` as `status: failed`.
 - *Platform:* **`arctl init agent` writes no card:** the generated `agent.yaml` has no `spec.card`, so applying it fails for an A2A agent (the default protocol).
 - *Test:* **End-to-end tests apply card-less A2A agents:** `test/e2e` (declarative, tagging, remote resources, init/build/run) apply A2A Agents without a card, which are now refused. They need kind and weren't run.
 

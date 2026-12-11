@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	arv0 "github.com/agentregistry-dev/agentregistry/pkg/api/v0"
 	"github.com/agentregistry-dev/agentregistry/pkg/api/v1alpha1"
@@ -14,6 +17,19 @@ import (
 	"github.com/agentregistry-dev/agentregistry/pkg/registry/v1alpha1store"
 	"github.com/agentregistry-dev/agentregistry/pkg/types"
 )
+
+// ValidationFailuresAreBadRequests makes Huma answer 400 instead of 422
+// when a request fails its schema check: a validation failure is a 400.
+// Huma writes that failure with NewErrorWithContext and sends the status
+// it returns; every other status passes through unchanged.
+func ValidationFailuresAreBadRequests() {
+	huma.NewErrorWithContext = func(_ huma.Context, status int, msg string, errs ...error) huma.StatusError {
+		if status == http.StatusUnprocessableEntity {
+			status = http.StatusBadRequest
+		}
+		return huma.NewError(status, msg, errs...)
+	}
+}
 
 // applyOpts threads the per-kind dependencies into the apply pipeline.
 // Every field is optional; nil ⇒ skip that stage. The single-resource
@@ -154,6 +170,13 @@ func applyPipeline(
 		}
 	}
 
+	// Structural validation reads no stored data, so it runs before
+	// authorization: an invalid document is refused as invalid, not as
+	// forbidden. References and registries are checked after it.
+	if err := v1alpha1.ValidateObject(obj); err != nil {
+		return types.AdmissionResult{}, &applyError{Stage: stageValidation, Err: err}
+	}
+
 	if opts.Authorize != nil {
 		if err := opts.Authorize(ctx, AuthorizeInput{
 			Verb: "apply", Kind: kind,
@@ -234,8 +257,9 @@ func applyPipeline(
 
 // checkObject runs the checks every written object must pass: its own
 // validation, its references, and its packages' external registries. The
-// apply pipeline runs them after authorization; an approval runs them before
-// a refused write is held, so approvers only see documents that can apply.
+// apply pipeline runs them after authorization (its own validation also runs
+// before it); an approval runs them before a refused write is held, so
+// approvers only see documents that can apply.
 func checkObject(ctx context.Context, obj v1alpha1.Object, resolver v1alpha1.ResolverFunc, registries v1alpha1.RegistryValidatorFunc) *applyError {
 	if err := v1alpha1.ValidateObject(obj); err != nil {
 		return &applyError{Stage: stageValidation, Err: err}

@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -112,7 +113,8 @@ type applyInput struct {
 }
 
 type applyOutput struct {
-	Body arv0.ApplyResultsResponse
+	Status int
+	Body   arv0.ApplyResultsResponse
 }
 
 // RegisterApply wires POST {BasePrefix}/apply and DELETE {BasePrefix}/apply.
@@ -126,21 +128,44 @@ type applyOutput struct {
 // that namespace/name. Mutable objects delete by namespace/name. Validation
 // still runs so clients get the same error surface as apply.
 //
-// Both endpoints always return 200 with a per-document Results slice;
-// document-level failures are surfaced as Status="failed" entries and
-// do not short-circuit the batch. Callers diff Results to decide
-// whether to retry.
+// Both endpoints answer with a per-document Results slice; document-level
+// failures are surfaced as Status="failed" entries and do not
+// short-circuit the batch. DELETE always returns 200. POST returns 200
+// when no document failed; when every document failed, the failures' code
+// if they share one; otherwise 207 Multi-Status (RFC 4918). Each POST
+// result carries its own code.
 func RegisterApply(api huma.API, cfg ApplyConfig) {
 	scheme := cfg.Scheme
 	if scheme == nil {
 		scheme = v1alpha1.Default
 	}
 
+	schemas := api.OpenAPI().Components.Schemas
+	results := schemas.Schema(reflect.TypeFor[arv0.ApplyResultsResponse](), true, "")
+	problem := schemas.Schema(reflect.TypeFor[huma.ErrorModel](), true, "")
 	huma.Register(api, huma.Operation{
 		OperationID: "apply-batch",
 		Method:      http.MethodPost,
 		Path:        cfg.BasePrefix + "/apply",
 		Summary:     "Apply a multi-doc YAML stream of v1alpha1 resources",
+		Description: "Returns 200 when no document failed. When every document failed with the same code, " +
+			"returns that code with the per-document results; otherwise 207 Multi-Status. " +
+			"Each result carries its document's code.",
+		DefaultStatus: http.StatusOK,
+		Responses: map[string]*huma.Response{
+			"207": {
+				Description: "Multi-Status: the documents' outcomes differ; each result carries its code.",
+				Content:     map[string]*huma.MediaType{"application/json": {Schema: results}},
+			},
+			"default": {
+				Description: "Error: every document failed with this code (per-document results), " +
+					"or the request itself was refused (problem details).",
+				Content: map[string]*huma.MediaType{
+					"application/json":         {Schema: results},
+					"application/problem+json": {Schema: problem},
+				},
+			},
+		},
 	}, func(ctx context.Context, in *applyInput) (*applyOutput, error) {
 		if in.Namespace == namespaceAll {
 			return nil, errBatchNamespaceAll()
@@ -175,6 +200,7 @@ func runApplyBatch(ctx context.Context, cfg ApplyConfig, scheme *v1alpha1.Scheme
 			Status: arv0.ApplyStatusFailed,
 			Error:  "decode: " + err.Error(),
 		}}
+		out.Status = batchStatus(out.Body.Results, del, http.StatusBadRequest)
 		return out
 	}
 	out.Body.Results = make([]arv0.ApplyResult, 0, len(docs))
@@ -185,6 +211,9 @@ func runApplyBatch(ctx context.Context, cfg ApplyConfig, scheme *v1alpha1.Scheme
 				Status: arv0.ApplyStatusFailed,
 				Error:  fmt.Sprintf("decoded value does not satisfy v1alpha1.Object: %T", d),
 			})
+			if !del {
+				out.Body.Results[len(out.Body.Results)-1].Code = http.StatusBadRequest
+			}
 			continue
 		}
 		if del {
@@ -193,7 +222,47 @@ func runApplyBatch(ctx context.Context, cfg ApplyConfig, scheme *v1alpha1.Scheme
 			out.Body.Results = append(out.Body.Results, applyOne(ctx, cfg, obj, in.Namespace, in.DryRun))
 		}
 	}
+	out.Status = batchStatus(out.Body.Results, del, 0)
 	return out
+}
+
+// batchStatus is the HTTP status of a batch. DELETE always answers 200.
+// POST answers 200 when no document failed; when every document failed
+// with the same code, that code; otherwise 207 Multi-Status, whose body
+// carries each document's code. decodeCode, when set, is the code of a
+// stream that could not be decoded.
+func batchStatus(results []arv0.ApplyResult, del bool, decodeCode int) int {
+	if del {
+		return http.StatusOK
+	}
+	if decodeCode != 0 {
+		results[0].Code = decodeCode
+	}
+	failed, code := 0, 0
+	for _, r := range results {
+		if r.Status != arv0.ApplyStatusFailed {
+			continue
+		}
+		failed++
+		switch {
+		case r.Code == 0:
+			// Every failed POST result carries a code; one without
+			// is a server bug, not the client's.
+			return http.StatusInternalServerError
+		case code == 0:
+			code = r.Code
+		case r.Code != code:
+			return http.StatusMultiStatus
+		}
+	}
+	switch {
+	case failed == 0:
+		return http.StatusOK
+	case failed == len(results):
+		return code
+	default:
+		return http.StatusMultiStatus
+	}
 }
 
 // ApplyObject runs one already-decoded object through the same production
@@ -222,7 +291,7 @@ func applyOne(ctx context.Context, cfg ApplyConfig, obj v1alpha1.Object, namespa
 		Name:       meta.Name,
 	}
 	if ae != nil {
-		return failResult(res, ae)
+		return failApply(res, ae)
 	}
 
 	admitted, ae := applyCore(ctx, store, obj, applyOpts{
@@ -241,7 +310,7 @@ func applyOne(ctx context.Context, cfg ApplyConfig, obj v1alpha1.Object, namespa
 		if staged, ok := stageForApproval(ctx, cfg, store, res, ae, "apply", meta, obj, dryRun); ok {
 			return staged
 		}
-		return failResult(res, ae)
+		return failApply(res, ae)
 	}
 
 	res.Status = admitted.Status
@@ -250,6 +319,19 @@ func applyOne(ctx context.Context, cfg ApplyConfig, obj v1alpha1.Object, namespa
 	}
 	res.Tag = admitted.Tag
 	res.Generation = admitted.Generation
+	res.Code = http.StatusOK
+	return res
+}
+
+// failApply is failResult for POST /v0/apply: the result also carries the
+// status the single-object PUT answers for the same failure.
+func failApply(res arv0.ApplyResult, ae *applyError) arv0.ApplyResult {
+	res = failResult(res, ae)
+	res.Code = http.StatusInternalServerError
+	var se huma.StatusError
+	if errors.As(mapApplyErrorToHuma(ae, res.Kind, res.Namespace, res.Name, ae.Tag), &se) {
+		res.Code = se.GetStatus()
+	}
 	return res
 }
 
@@ -408,6 +490,13 @@ func stageForApproval(ctx context.Context, cfg ApplyConfig, store *v1alpha1store
 	if cfg.Approvals == nil || dryRun || ae.Stage != stageAuth || !cfg.Approvals.Holds(ctx, res.Kind, ae.Err) {
 		return res, false
 	}
+	// POST /v0/apply results carry a code; DELETE results don't.
+	withCode := func(r arv0.ApplyResult, code int) arv0.ApplyResult {
+		if verb == "apply" {
+			r.Code = code
+		}
+		return r
+	}
 	if obj != nil {
 		// The pipeline has defaulted the tag on the object by now.
 		meta = *obj.GetMetadata()
@@ -418,9 +507,12 @@ func stageForApproval(ctx context.Context, cfg ApplyConfig, store *v1alpha1store
 		if err != nil {
 			res.Status = arv0.ApplyStatusFailed
 			res.Error = "approval request: " + err.Error()
-			return res, true
+			return withCode(res, http.StatusInternalServerError), true
 		}
 		if cae != nil {
+			if verb == "apply" {
+				return failApply(res, cae), true
+			}
 			return failResult(res, cae), true
 		}
 	}
@@ -431,14 +523,14 @@ func stageForApproval(ctx context.Context, cfg ApplyConfig, store *v1alpha1store
 	if err != nil {
 		res.Status = arv0.ApplyStatusFailed
 		res.Error = "approval request: " + err.Error()
-		return res, true
+		return withCode(res, http.StatusInternalServerError), true
 	}
 	if !staged {
 		return res, false
 	}
 	res.Status = arv0.ApplyStatusPendingApproval
 	res.ApprovalRequest = id
-	return res, true
+	return withCode(res, http.StatusOK), true
 }
 
 // checkBeforeHolding runs the checks obj would fail once approved. A

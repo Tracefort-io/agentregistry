@@ -58,10 +58,10 @@ func TestApply_HoldsChangesThatNeedApproval(t *testing.T) {
 		Authorizers: map[string]func(context.Context, resource.AuthorizeInput) error{v1alpha1.KindAgent: authorize},
 		Approvals:   st,
 	})
-	results := func(method, query, body string) []arv0.ApplyResult {
+	results := func(method, query, body string, wantCode int) []arv0.ApplyResult {
 		t.Helper()
 		resp := api.Do(method, "/v0/apply"+query, "Content-Type: application/yaml", strings.NewReader(body))
-		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+		require.Equal(t, wantCode, resp.Code, resp.Body.String())
 		var out struct {
 			Results []arv0.ApplyResult `json:"results"`
 		}
@@ -69,7 +69,7 @@ func TestApply_HoldsChangesThatNeedApproval(t *testing.T) {
 		return out.Results
 	}
 
-	got := results(http.MethodPost, "", agentDoc("needs-approval", "")+"---\n"+agentDoc("refused", "")+"---\n"+agentDoc("allowed", ""))
+	got := results(http.MethodPost, "", agentDoc("needs-approval", "")+"---\n"+agentDoc("refused", "")+"---\n"+agentDoc("allowed", ""), http.StatusMultiStatus)
 	require.Len(t, got, 3)
 	assert.Equal(t, arv0.ApplyStatusPendingApproval, got[0].Status)
 	assert.Equal(t, "arq_1", got[0].ApprovalRequest)
@@ -83,11 +83,11 @@ func TestApply_HoldsChangesThatNeedApproval(t *testing.T) {
 	_, err := store.GetLatest(t.Context(), "default", "needs-approval")
 	require.Error(t, err, "nothing is written while held")
 
-	got = results(http.MethodPost, "?dryRun=true", agentDoc("needs-approval", ""))
-	assert.Equal(t, arv0.ApplyStatusFailed, got[0].Status, "a dry run is never held")
+	dry := applyOneYAML(t, api, "/v0/apply?dryRun=true", agentDoc("needs-approval", ""))
+	assert.Equal(t, arv0.ApplyStatusFailed, dry.Status, "a dry run is never held")
 	assert.Len(t, st.inputs, 1)
 
-	got = results(http.MethodDelete, "", agentDoc("needs-approval", "latest"))
+	got = results(http.MethodDelete, "", agentDoc("needs-approval", "latest"), http.StatusOK)
 	assert.Equal(t, arv0.ApplyStatusPendingApproval, got[0].Status)
 	require.Len(t, st.inputs, 2)
 	assert.Equal(t, "delete", st.inputs[1].Verb)
@@ -131,14 +131,7 @@ func TestApply_RefusesADeletedTagBeforeHoldingOrDryRunning(t *testing.T) {
 	}
 	apply := func(query, body string) arv0.ApplyResult {
 		t.Helper()
-		resp := api.Post("/v0/apply"+query, "Content-Type: application/yaml", strings.NewReader(body))
-		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-		var out struct {
-			Results []arv0.ApplyResult `json:"results"`
-		}
-		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
-		require.Len(t, out.Results, 1)
-		return out.Results[0]
+		return applyOneYAML(t, api, "/v0/apply"+query, body)
 	}
 
 	tests := []struct {
@@ -152,6 +145,7 @@ func TestApply_RefusesADeletedTagBeforeHoldingOrDryRunning(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := apply(tt.query, tt.doc)
+			assert.Equal(t, http.StatusConflict, got.Code)
 			assert.Equal(t, arv0.ApplyStatusFailed, got.Status)
 			assert.Contains(t, got.Error, "was deleted; versions are immutable")
 		})
@@ -160,6 +154,7 @@ func TestApply_RefusesADeletedTagBeforeHoldingOrDryRunning(t *testing.T) {
 
 	// On a new tag the dangling reference is what fails.
 	got := apply("", withRef(agentDoc("held", "v2")))
+	assert.Equal(t, http.StatusBadRequest, got.Code)
 	assert.Equal(t, arv0.ApplyStatusFailed, got.Status)
 	assert.Contains(t, got.Error, "refs")
 	assert.NotContains(t, got.Error, "was deleted")
@@ -167,6 +162,7 @@ func TestApply_RefusesADeletedTagBeforeHoldingOrDryRunning(t *testing.T) {
 
 	// Without it, a new tag is held as usual.
 	got = apply("", agentDoc("held", "v2"))
+	assert.Equal(t, http.StatusOK, got.Code)
 	assert.Equal(t, arv0.ApplyStatusPendingApproval, got.Status)
 	require.Len(t, st.inputs, 1)
 }

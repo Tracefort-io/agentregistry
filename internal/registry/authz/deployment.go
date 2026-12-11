@@ -23,14 +23,9 @@ func (p *PEP) authorizeDeploymentApply(ctx context.Context, subject authzen.Subj
 			"request_id", authzen.RequestIDFrom(ctx), "error", err)
 		return forbidden("deployment apply requires a Deployment with spec.targetRef and spec.runtimeRef")
 	}
-	target := spec.TargetRef
-	if (target.Kind != v1alpha1.KindAgent && target.Kind != v1alpha1.KindMCPServer) || target.Name == "" {
-		return forbidden("deployment spec.targetRef must name an Agent or MCPServer")
-	}
-	runtime := spec.RuntimeRef
-	if runtime.Name == "" {
-		return forbidden("deployment spec.runtimeRef must name a Runtime")
-	}
+	// The apply pipeline validates the document before it authorizes, so
+	// targetRef and runtimeRef are well formed here.
+	target, runtime := spec.TargetRef, spec.RuntimeRef
 
 	type check struct {
 		action string

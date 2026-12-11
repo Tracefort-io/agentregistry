@@ -101,15 +101,11 @@ func TestApply_AgentVersionsCannotChange(t *testing.T) {
 		require.Empty(t, res.Tag, "a refusal's tag field is unchanged")
 	}
 
-	// A dry run reports the conflict too.
-	resp := api.Post("/v0/apply?dryRun=true", "Content-Type: application/yaml",
-		strings.NewReader(a2aAgentDoc("", "Renamed", "1.0.0")))
-	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-	var dry arv0.ApplyResultsResponse
-	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &dry))
-	require.Len(t, dry.Results, 1)
-	require.Equal(t, arv0.ApplyStatusFailed, dry.Results[0].Status)
-	require.Contains(t, dry.Results[0].Error, "versions are immutable")
+	// A dry run reports the conflict too, as the PUT would: 409.
+	dry := applyOneYAML(t, api, "/v0/apply?dryRun=true", a2aAgentDoc("", "Renamed", "1.0.0"))
+	require.Equal(t, http.StatusConflict, dry.Code)
+	require.Equal(t, arv0.ApplyStatusFailed, dry.Status)
+	require.Contains(t, dry.Error, "versions are immutable")
 
 	require.Equal(t, arv0.ApplyStatusCreated, applyAgentYAML(t, api, a2aAgentDoc("", "Renamed", "1.1.0")).Status,
 		"the change publishes as a new version")

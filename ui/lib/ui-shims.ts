@@ -36,6 +36,7 @@ import {
   listPrompts as listPromptsRaw,
   listSkills as listSkillsRaw,
 } from "@/lib/api/sdk.gen"
+import { batchResults } from "@/lib/resource-kinds"
 
 // Cross-namespace listing used to be its own endpoint
 // (`/v0/{plural}` returning all namespaces). After the route flatten it
@@ -256,8 +257,12 @@ function stripLegacy<T extends { name: string; tag: string }>(body: T): object {
 async function applySingleDoc<T>(envelope: T & { kind?: string; metadata: { name: string } }): Promise<void> {
   const json = JSON.stringify(envelope)
   const body = new Blob([json], { type: "application/yaml" })
-  const { data } = await applyBatchRaw({ throwOnError: true, body })
-  const result = data?.results?.[0] as { status?: string; error?: string; approvalRequest?: string } | undefined
+  const { data, error, response } = await applyBatchRaw({ body })
+  const results = batchResults(data ?? error)
+  if (!results) {
+    throw new Error(`apply ${envelope.kind ?? "resource"} ${envelope.metadata.name} failed: HTTP ${response?.status ?? "error"}`)
+  }
+  const result = results[0]
   if (result?.status === "pending-approval") {
     throw new PendingApprovalError(result.approvalRequest ?? "", `${envelope.kind ?? "resource"} ${envelope.metadata.name}`)
   }

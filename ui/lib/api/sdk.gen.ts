@@ -82,6 +82,8 @@ export const deleteBatch = <ThrowOnError extends boolean = false>(options: Optio
 
 /**
  * Apply a multi-doc YAML stream of v1alpha1 resources
+ *
+ * Returns 200 when no document failed. When every document failed with the same code, returns that code with the per-document results; otherwise 207 Multi-Status. Each result carries its document's code.
  */
 export const applyBatch = <ThrowOnError extends boolean = false>(options: Options<ApplyBatchData, ThrowOnError>) => (options.client ?? client).post<ApplyBatchResponses, ApplyBatchErrors, ThrowOnError>({
     bodySerializer: null,

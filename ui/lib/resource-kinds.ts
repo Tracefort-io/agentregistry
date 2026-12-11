@@ -147,6 +147,17 @@ export interface ApplyResult {
   error?: string
   // approvalRequest names the approval request of a held change.
   approvalRequest?: string
+  // code is the document's HTTP status on POST /v0/apply.
+  code?: number
+}
+
+// batchResults returns the per-document results of a /v0/apply response.
+// POST answers with them on 200, on 207 when the documents' outcomes
+// differ, and on the failures' status when every document failed, so they
+// come in the client's data or in its error.
+export function batchResults(body: unknown): ApplyResult[] | undefined {
+  const results = (body as { results?: unknown } | undefined)?.results
+  return Array.isArray(results) ? (results as ApplyResult[]) : undefined
 }
 
 // pendingResults returns the documents held for approval.
@@ -155,7 +166,7 @@ export function pendingResults(results: ApplyResult[] | undefined): ApplyResult[
 }
 
 // failedResults returns the documents /v0/apply could not apply or delete;
-// the endpoint answers 200 and reports failures per document.
+// each failure is reported per document.
 export function failedResults(results: ApplyResult[] | undefined): ApplyResult[] {
   return (results ?? []).filter((r) => r.status === "failed")
 }

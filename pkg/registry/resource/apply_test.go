@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/stretchr/testify/require"
 
@@ -119,7 +120,11 @@ func TestRegisterApply_NamespaceSelection(t *testing.T) {
 			})
 
 			resp := api.Post("/v0/apply"+tt.query, "Content-Type: application/yaml", strings.NewReader(agentDoc(tt.docNamespace)))
-			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+			wantCode := http.StatusOK
+			if tt.wantStatus == arv0.ApplyStatusFailed {
+				wantCode = http.StatusBadRequest // a namespace mismatch is invalid input
+			}
+			require.Equal(t, wantCode, resp.Code, resp.Body.String())
 			var out struct {
 				Results []arv0.ApplyResult `json:"results"`
 			}
@@ -196,7 +201,7 @@ spec:
   title: Nope
 `)
 	resp := api.Post("/v0/apply", "Content-Type: application/yaml", strings.NewReader(string(yaml)))
-	require.Equal(t, http.StatusOK, resp.Code)
+	require.Equal(t, http.StatusMultiStatus, resp.Code, "one document applied, one failed")
 
 	var out struct {
 		Results []arv0.ApplyResult `json:"results"`
@@ -204,8 +209,55 @@ spec:
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
 	require.Len(t, out.Results, 2)
 	require.Equal(t, arv0.ApplyStatusCreated, out.Results[0].Status)
+	require.Equal(t, http.StatusOK, out.Results[0].Code)
 	require.Equal(t, arv0.ApplyStatusFailed, out.Results[1].Status)
 	require.Contains(t, out.Results[1].Error, "unknown or unconfigured kind")
+}
+
+// When every document fails, POST /v0/apply answers with their code if they
+// share one, and 207 Multi-Status otherwise.
+func TestRegisterApply_AllDocumentsFailed(t *testing.T) {
+	tests := []struct {
+		name     string
+		docs     []string
+		wantCode int
+		wantDocs []int
+	}{
+		{"same code", []string{agentDoc("Bad_Name", ""), agentDoc("Also_Bad", "")},
+			http.StatusBadRequest, []int{http.StatusBadRequest, http.StatusBadRequest}},
+		{"different codes", []string{agentDoc("Bad_Name", ""), agentDoc("blocked", "")},
+			http.StatusMultiStatus, []int{http.StatusBadRequest, http.StatusForbidden}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := v1alpha1store.NewTestPool(t)
+			agents := v1alpha1store.NewStore(pool, v1alpha1store.TestSchema(), "agents")
+			_, api := humatest.New(t)
+			resource.RegisterApply(api, resource.ApplyConfig{
+				BasePrefix: "/v0",
+				Stores:     map[string]*v1alpha1store.Store{v1alpha1.KindAgent: agents},
+				Authorizers: map[string]func(context.Context, resource.AuthorizeInput) error{
+					v1alpha1.KindAgent: func(_ context.Context, in resource.AuthorizeInput) error {
+						if in.Name == "blocked" {
+							return huma.Error403Forbidden("denied")
+						}
+						return nil
+					},
+				},
+			})
+
+			resp := api.Post("/v0/apply", "Content-Type: application/yaml",
+				strings.NewReader(strings.Join(tt.docs, "---\n")))
+			require.Equal(t, tt.wantCode, resp.Code, resp.Body.String())
+			var out arv0.ApplyResultsResponse
+			require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
+			require.Len(t, out.Results, len(tt.wantDocs))
+			for i, want := range tt.wantDocs {
+				require.Equal(t, arv0.ApplyStatusFailed, out.Results[i].Status)
+				require.Equal(t, want, out.Results[i].Code, out.Results[i].Error)
+			}
+		})
+	}
 }
 
 func TestRegisterApply_AdmissionCanStageInsteadOfProductionUpsert(t *testing.T) {
@@ -688,16 +740,9 @@ metadata:
 spec:
   title: Should be denied
 `)
-	resp := api.Post("/v0/apply", "Content-Type: application/yaml", strings.NewReader(string(yaml)))
-	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-
-	var out struct {
-		Results []arv0.ApplyResult `json:"results"`
-	}
-	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
-	require.Len(t, out.Results, 1)
-	require.Equal(t, arv0.ApplyStatusFailed, out.Results[0].Status)
-	require.Contains(t, out.Results[0].Error, `no authorizer wired for kind "MCPServer"`)
+	res := applyOneYAML(t, api, "/v0/apply", string(yaml))
+	require.Equal(t, arv0.ApplyStatusFailed, res.Status)
+	require.Contains(t, res.Error, `no authorizer wired for kind "MCPServer"`)
 
 	// And the row didn't land in the store.
 	_, err := mcps.Get(t.Context(), "default", "should-be-denied", "1")

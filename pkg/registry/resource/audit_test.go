@@ -68,14 +68,14 @@ func TestAudit_RecordsEveryApplyAndDelete(t *testing.T) {
 		Authorizers: map[string]func(context.Context, resource.AuthorizeInput) error{v1alpha1.KindAgent: deny},
 		Audit:       rec,
 	})
-	post := func(method, body string) {
+	post := func(method, body string, wantCode int) {
 		t.Helper()
 		resp := api.Do(method, "/v0/apply", "Content-Type: application/yaml", strings.NewReader(body))
-		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+		require.Equal(t, wantCode, resp.Code, resp.Body.String())
 	}
 
 	// One batch: created, denied, invalid.
-	post(http.MethodPost, agentDoc("alice", "")+"---\n"+agentDoc("blocked", "")+"---\n"+agentDoc("Bad_Name", ""))
+	post(http.MethodPost, agentDoc("alice", "")+"---\n"+agentDoc("blocked", "")+"---\n"+agentDoc("Bad_Name", ""), http.StatusMultiStatus)
 	got := rec.take()
 	require.Len(t, got, 3)
 	assert.Equal(t, audit.Event{Action: audit.ActionApply, Outcome: audit.OutcomeSuccess, Detail: "created",
@@ -90,7 +90,7 @@ func TestAudit_RecordsEveryApplyAndDelete(t *testing.T) {
 	}
 
 	// Re-applying records "unchanged".
-	post(http.MethodPost, agentDoc("alice", ""))
+	post(http.MethodPost, agentDoc("alice", ""), http.StatusOK)
 	got = rec.take()
 	require.Len(t, got, 1)
 	assert.Equal(t, "unchanged", got[0].Detail)
@@ -101,7 +101,7 @@ func TestAudit_RecordsEveryApplyAndDelete(t *testing.T) {
 	assert.Empty(t, rec.take())
 
 	// Batch delete and single-resource delete.
-	post(http.MethodDelete, agentDoc("alice", "latest"))
+	post(http.MethodDelete, agentDoc("alice", "latest"), http.StatusOK)
 	got = rec.take()
 	require.Len(t, got, 1)
 	assert.Equal(t, audit.ActionDelete, got[0].Action)

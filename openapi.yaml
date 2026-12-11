@@ -77,6 +77,9 @@ components:
           type: string
         approvalRequest:
           type: string
+        code:
+          format: int64
+          type: integer
         error:
           type: string
         kind:
@@ -2291,6 +2294,9 @@ paths:
           description: Error
       summary: Delete v1alpha1 resources identified by a multi-doc YAML stream
     post:
+      description: Returns 200 when no document failed. When every document failed
+        with the same code, returns that code with the per-document results; otherwise
+        207 Multi-Status. Each result carries its document's code.
       operationId: apply-batch
       parameters:
       - description: Run validation without mutating the store. Defaults to false.
@@ -2326,12 +2332,23 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplyResultsResponse'
           description: OK
+        "207":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplyResultsResponse'
+          description: 'Multi-Status: the documents'' outcomes differ; each result
+            carries its code.'
         default:
           content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplyResultsResponse'
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ErrorModel'
-          description: Error
+          description: 'Error: every document failed with this code (per-document
+            results), or the request itself was refused (problem details).'
       summary: Apply a multi-doc YAML stream of v1alpha1 resources
   /v0/deployments:
     get:

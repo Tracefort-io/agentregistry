@@ -20,6 +20,7 @@ import (
 	arv0 "github.com/agentregistry-dev/agentregistry/pkg/api/v0"
 	"github.com/agentregistry-dev/agentregistry/pkg/logging"
 	"github.com/agentregistry-dev/agentregistry/pkg/registry/auth"
+	"github.com/agentregistry-dev/agentregistry/pkg/registry/resource"
 )
 
 // Middleware configuration options
@@ -178,6 +179,9 @@ func NewHumaAPI(
 	// Create a new API using humago adapter for standard library. huma
 	// registers its docs and OpenAPI routes here, outside the middleware
 	// chain, so they are wrapped with the guard.
+	// A request that fails Huma's schema check is a validation failure: 400.
+	resource.ValidationFailuresAreBadRequests()
+
 	humaMux := &guardedMux{ServeMux: mux, wrap: guard}
 	api := humago.New(humaMux, humaConfig)
 	humaMux.wrap = nil

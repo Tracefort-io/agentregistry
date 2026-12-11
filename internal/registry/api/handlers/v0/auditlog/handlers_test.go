@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentregistry-dev/agentregistry/pkg/registry/audit"
 	"github.com/agentregistry-dev/agentregistry/pkg/registry/auth"
+	"github.com/agentregistry-dev/agentregistry/pkg/registry/resource"
 )
 
 type fakeLister struct {
@@ -44,6 +45,7 @@ func (f *fakeAuthorizer) Check(_ context.Context, verb auth.PermissionAction, re
 
 func newAPI(t *testing.T, lister *fakeLister, authorizer Authorizer) humatest.TestAPI {
 	t.Helper()
+	resource.ValidationFailuresAreBadRequests()
 	_, api := humatest.New(t)
 	Register(api, "/v0", Config{Lister: lister, Authorizer: authorizer})
 	return api
@@ -105,8 +107,8 @@ func TestListAuditEvents_Errors(t *testing.T) {
 		{name: "no authorizer configured", authorizer: nil, want: http.StatusForbidden},
 		{name: "bad since", authorizer: &fakeAuthorizer{}, query: "?since=yesterday", want: http.StatusBadRequest},
 		{name: "bad until", authorizer: &fakeAuthorizer{}, query: "?until=2026-13-01", want: http.StatusBadRequest},
-		{name: "unknown action", authorizer: &fakeAuthorizer{}, query: "?action=publish", want: http.StatusUnprocessableEntity},
-		{name: "limit too large", authorizer: &fakeAuthorizer{}, query: "?limit=501", want: http.StatusUnprocessableEntity},
+		{name: "unknown action", authorizer: &fakeAuthorizer{}, query: "?action=publish", want: http.StatusBadRequest},
+		{name: "limit too large", authorizer: &fakeAuthorizer{}, query: "?limit=501", want: http.StatusBadRequest},
 		{name: "forged cursor", authorizer: &fakeAuthorizer{}, query: "?cursor=x", err: audit.ErrInvalidCursor, want: http.StatusBadRequest},
 		{name: "storage failure hides the cause", authorizer: &fakeAuthorizer{}, query: "", err: errors.New("pq: relation audit_events on db-7"), want: http.StatusInternalServerError, hidden: "db-7"},
 	}

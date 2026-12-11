@@ -23,6 +23,10 @@ type ApplyResult struct {
 	Generation int64 `json:"-"`
 	// Error is the failure detail for Status=="failed".
 	Error string `json:"error,omitempty"`
+	// Code is the document's HTTP status on POST /v0/apply: 200 when it
+	// did not fail, otherwise the status the single-object PUT answers for
+	// the same failure (400 for an invalid document).
+	Code int `json:"code,omitempty"`
 }
 
 // ApplyStatus* are the well-known Status values on ApplyResult.

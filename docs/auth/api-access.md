@@ -59,7 +59,7 @@ curl -s "$REGISTRY/v0/agents?namespace=default" -H "Authorization: Bearer $TOKEN
 curl -s "$REGISTRY/v0/me?namespace=default" -H "Authorization: Bearer $TOKEN" | jq '{admin, permissions, requestable}'
 ```
 
-`POST /v0/apply` returns HTTP `200` with a result per document: check each `status` (`created`, `configured`, `unchanged`, or `failed` with an `error` such as `forbidden: ...`). Fail the pipeline on any `failed`:
+`POST /v0/apply` returns a result per document, each with its `status` (`created`, `configured`, `unchanged`, or `failed` with an `error` such as `forbidden: ...`) and its HTTP `code`. The response is `200` when no document failed; when every document failed with the same code, that code (`400` for an invalid document); otherwise `207 Multi-Status`. Fail the pipeline on any `failed`:
 
 ```bash
 curl -s -X POST "$REGISTRY/v0/apply" -H "Authorization: Bearer $TOKEN" \

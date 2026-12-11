@@ -64,16 +64,25 @@ func registerProvider(api huma.API, store *v1alpha1store.Store) {
 
 // applyAgentYAML POSTs a single Agent document to /v0/apply and returns
 // the per-document ApplyResult. Used by the rewritten tests in this file
-// since direct PUT on a content-kind URL is no longer registered.
+// since direct PUT on a content-kind URL is no longer registered. A batch
+// of one document answers with that document's code.
 func applyAgentYAML(t *testing.T, api humatest.TestAPI, yaml string) arv0.ApplyResult {
 	t.Helper()
-	resp := api.Post("/v0/apply", "Content-Type: application/yaml", strings.NewReader(yaml))
-	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	return applyOneYAML(t, api, "/v0/apply", yaml)
+}
+
+// applyOneYAML POSTs a single-document stream to path and returns its
+// result, checking that the response status is the document's code.
+func applyOneYAML(t *testing.T, api humatest.TestAPI, path, yaml string) arv0.ApplyResult {
+	t.Helper()
+	resp := api.Post(path, "Content-Type: application/yaml", strings.NewReader(yaml))
 	var out struct {
 		Results []arv0.ApplyResult `json:"results"`
 	}
-	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out), resp.Body.String())
 	require.Len(t, out.Results, 1, "expected exactly one ApplyResult; got: %s", resp.Body.String())
+	require.NotZero(t, out.Results[0].Code, resp.Body.String())
+	require.Equal(t, out.Results[0].Code, resp.Code, "a one-document batch answers with its code: %s", resp.Body.String())
 	return out.Results[0]
 }
 
@@ -733,15 +742,10 @@ spec:
       name: missing
       tag: latest
 `
-	resp := api.Post("/v0/apply", "Content-Type: application/yaml", strings.NewReader(yaml))
-	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-	var out struct {
-		Results []arv0.ApplyResult `json:"results"`
-	}
-	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
-	require.Len(t, out.Results, 1)
-	require.Equal(t, arv0.ApplyStatusFailed, out.Results[0].Status)
-	require.Contains(t, out.Results[0].Error, "spec.mcpServers[1]")
+	res := applyOneYAML(t, api, "/v0/apply", yaml)
+	require.Equal(t, http.StatusBadRequest, res.Code, "a dangling reference is invalid input")
+	require.Equal(t, arv0.ApplyStatusFailed, res.Status)
+	require.Contains(t, res.Error, "spec.mcpServers[1]")
 }
 
 // TestResourceRegister_DeleteKeepsTheVersion pins delete as a status
@@ -995,6 +999,70 @@ func TestResourceRegister_DeleteMutableDeniedBeforeStoreRead(t *testing.T) {
 		Verb: "delete", Kind: v1alpha1.KindRuntime,
 		Namespace: "delete-auth", Name: "example.com/broken",
 	}}, seen, "authorize exactly once, with path identity and no unused object")
+}
+
+// An invalid document is refused as invalid (400) before authorization, so a
+// caller is never told "forbidden" for a document that cannot apply.
+func TestResourceRegister_ApplyValidatesBeforeAuthorize(t *testing.T) {
+	agent := v1alpha1.ResourceRef{Kind: v1alpha1.KindAgent, Name: "bot"}
+	runtime := v1alpha1.ResourceRef{Kind: v1alpha1.KindRuntime, Name: "k8s"}
+	tests := []struct {
+		name      string
+		spec      v1alpha1.DeploymentSpec
+		wantField string
+	}{
+		{"target kind not Agent or MCPServer", v1alpha1.DeploymentSpec{TargetRef: v1alpha1.ResourceRef{Kind: v1alpha1.KindSkill, Name: "s"}, RuntimeRef: runtime}, "spec.targetRef.kind"},
+		{"target name empty", v1alpha1.DeploymentSpec{TargetRef: v1alpha1.ResourceRef{Kind: v1alpha1.KindAgent}, RuntimeRef: runtime}, "spec.targetRef.name"},
+		{"runtime name empty", v1alpha1.DeploymentSpec{TargetRef: agent, RuntimeRef: v1alpha1.ResourceRef{Kind: v1alpha1.KindRuntime}}, "spec.runtimeRef.name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var authorized int
+			_, api := humatest.New(t)
+			resource.Register[*v1alpha1.Deployment](api, resource.Config{
+				Kind:       v1alpha1.KindDeployment,
+				BasePrefix: "/v0",
+				// A nil store fails any write: the document must be refused first.
+				Store: nil,
+				Authorize: func(context.Context, resource.AuthorizeInput) error {
+					authorized++
+					return huma.Error403Forbidden("denied")
+				},
+			}, func() *v1alpha1.Deployment { return &v1alpha1.Deployment{} })
+
+			resp := api.Put("/v0/deployments/dep", v1alpha1.Deployment{
+				TypeMeta: v1alpha1.TypeMeta{APIVersion: v1alpha1.GroupVersion, Kind: v1alpha1.KindDeployment},
+				Spec:     tt.spec,
+			})
+			require.Equal(t, http.StatusBadRequest, resp.Code, resp.Body.String())
+			require.Contains(t, resp.Body.String(), "validation: ")
+			require.Contains(t, resp.Body.String(), tt.wantField)
+			require.Zero(t, authorized, "an invalid document is refused before authorization")
+		})
+	}
+}
+
+// A document that fails Huma's schema check (here a runtimeRef without its
+// required kind) is a validation failure too: 400, not Huma's default 422.
+func TestResourceRegister_SchemaFailureIsBadRequest(t *testing.T) {
+	resource.ValidationFailuresAreBadRequests()
+	_, api := humatest.New(t)
+	resource.Register[*v1alpha1.Deployment](api, resource.Config{
+		Kind:       v1alpha1.KindDeployment,
+		BasePrefix: "/v0",
+		Store:      nil,
+	}, func() *v1alpha1.Deployment { return &v1alpha1.Deployment{} })
+
+	resp := api.Put("/v0/deployments/dep", map[string]any{
+		"apiVersion": v1alpha1.GroupVersion,
+		"kind":       v1alpha1.KindDeployment,
+		"spec": map[string]any{
+			"targetRef":  map[string]any{"kind": v1alpha1.KindAgent, "name": "bot"},
+			"runtimeRef": map[string]any{"name": "k8s"},
+		},
+	})
+	require.Equal(t, http.StatusBadRequest, resp.Code, resp.Body.String())
+	require.Contains(t, resp.Body.String(), "expected required property kind to be present")
 }
 
 func TestResourceRegister_DeleteMutableWithoutCallbacksRemovesMalformedSpec(t *testing.T) {

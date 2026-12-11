@@ -1,10 +1,10 @@
 import { toast } from "sonner"
 import { applyBatch } from "@/lib/admin-api"
-import { ApplyResult, failedResults, pendingResults, yamlBody } from "@/lib/resource-kinds"
+import { ApplyResult, batchResults, failedResults, pendingResults, yamlBody } from "@/lib/resource-kinds"
 
 // ApplyOutcome sorts what POST /v0/apply did with a set of documents. The
-// endpoint answers 200 and reports each document; httpError is set when the
-// request itself failed.
+// endpoint reports each document; httpError is set when the request itself
+// failed.
 export interface ApplyOutcome {
   httpError?: string
   failed: ApplyResult[]
@@ -16,11 +16,11 @@ export interface ApplyOutcome {
 // be separated by ---) to /v0/apply, which holds a change that needs
 // approval.
 export async function applyDocuments(yaml: string): Promise<ApplyOutcome> {
-  const { data, response } = await applyBatch({ body: yamlBody(yaml) })
-  if (!response?.ok) {
+  const { data, error, response } = await applyBatch({ body: yamlBody(yaml) })
+  const results = batchResults(data ?? error)
+  if (!results) {
     return { httpError: `HTTP ${response?.status ?? "error"}`, failed: [], pending: [], applied: [] }
   }
-  const results = (data?.results ?? []) as ApplyResult[]
   const pending = pendingResults(results)
   const failed = failedResults(results)
   return {
