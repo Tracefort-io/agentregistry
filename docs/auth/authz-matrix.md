@@ -23,6 +23,10 @@ The built-in mode authenticates JWTs from the configured issuers and asks an Aut
 | Read a policy | `GET /v0/policies/{name}`, `.../versions`, `.../diff`, `.../pending`, `.../status` | `read` on `policy` `<name>` | `403` |
 | Policy editor tools | `POST /v0/policies/{name}/format`, `/check`, `/evaluate`, `/test` | `read` on `policy` `<name>` | `403` |
 | Publish a policy | `POST /v0/policies/{name}/publish` | `apply` on `policy` `<name>`; merging is the git host's branch protection | `403` |
+| Trust a card-signing key | `POST /v0/trusted-keys` | `create` on `trusted_key` `<ns>/<kid>`, with `kid` and `jku` | `403` |
+| Revoke a trusted key | `POST /v0/trusted-keys/{id}/revoke` | `revoke` on `trusted_key` `<ns>/<id>`, with the key's `kid` | `403` (`404` for a key that doesn't exist, asked before the PDP) |
+| List trusted keys | `GET /v0/trusted-keys` | `list` on `trusted_key` `<ns>/*` | `403` |
+| Card signature checks | `GET /v0/agents/{name}/{tag}/signature-checks` | the Get question for the Agent version: `read` on `agent` `<ns>/<name>` | `404` |
 | Policy merge webhook | `POST /policies/webhook` | none: the git host's signature (`X-Hub-Signature-256`, `X-Gitlab-Token`) | `401` |
 
 A PDP that cannot answer in time is a `503`, and counts as a denial. Internal reconciliation runs as a system session and does not ask the PDP.

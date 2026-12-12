@@ -80,7 +80,8 @@ func generateSpec(apiVersion string) *huma.OpenAPI {
 		GitCommit: version.GitCommit,
 		BuildTime: version.BuildDate,
 	}, &router.RouteOptions{
-		Stores: v1alpha1store.NewStores(nil, pkgdb.OSSSchemaRegistry()),
+		Stores:    v1alpha1store.NewStores(nil, pkgdb.OSSSchemaRegistry()),
+		CardTrust: v1alpha1store.NewCardTrust(nil, pkgdb.OSSSchemaRegistry().MustGet(pkgdb.OSSSourceName)),
 	}); err != nil {
 		panic(fmt.Sprintf("router.RegisterRoutes: %v", err))
 	}

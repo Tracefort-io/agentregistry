@@ -4,6 +4,28 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type AddInputBody = {
+    /**
+     * Where the provider publishes the key; a signature naming a jku is verified only with a key that has it
+     */
+    jku?: string;
+    /**
+     * The public key as a JSON Web Key (RFC 7517)
+     */
+    jwk: {
+        [key: string]: unknown;
+    };
+    /**
+     * Key ID signatures name in their protected header
+     */
+    kid: string;
+    /**
+     * Default: now
+     */
+    validFrom?: string;
+    validUntil?: string;
+};
+
 export type Agent = {
     apiVersion: string;
     kind: string;
@@ -742,6 +764,16 @@ export type ResponseMeta = {
     'io.modelcontextprotocol.registry/official'?: OfficialMeta;
 };
 
+export type Revocation = {
+    reason?: string;
+    revokedAt: string;
+    revokedBy: string;
+};
+
+export type RevokeInputBody = {
+    reason?: string;
+};
+
 export type Runtime = {
     apiVersion: string;
     kind: string;
@@ -843,6 +875,23 @@ export type ServerTransport = {
     url?: string;
 };
 
+export type SignatureCheck = {
+    cause: 'publish' | 'key-added' | 'key-revoked';
+    checkedAt: string;
+    kid?: string;
+    /**
+     * Position of the signature in the card's signatures
+     */
+    ordinal: number;
+    reason?: string;
+    result: 'valid' | 'invalid' | 'unverifiable';
+    trustedKeyId?: string;
+};
+
+export type SignatureChecksBody = {
+    checks: Array<SignatureCheck> | null;
+};
+
 export type Skill = {
     apiVersion: string;
     kind: string;
@@ -873,6 +922,25 @@ export type SkillStatus = {
 
 export type Status = {
     conditions?: Array<Condition> | null;
+};
+
+export type TrustedKey = {
+    addedAt: string;
+    addedBy: string;
+    id: string;
+    jku?: string;
+    jwk: {
+        [key: string]: unknown;
+    };
+    kid: string;
+    namespace: string;
+    revocation?: Revocation;
+    validFrom: string;
+    validUntil?: string;
+};
+
+export type TrustedKeysBody = {
+    keys: Array<TrustedKey> | null;
 };
 
 export type VersionBody = {
@@ -1188,6 +1256,39 @@ export type GetAgentResponses = {
 };
 
 export type GetAgentResponse = GetAgentResponses[keyof GetAgentResponses];
+
+export type ListAgentSignatureChecksData = {
+    body?: never;
+    path: {
+        name: string;
+        tag: string;
+    };
+    query?: {
+        /**
+         * Namespace (default 'default')
+         */
+        namespace?: string;
+    };
+    url: '/v0/agents/{name}/{tag}/signature-checks';
+};
+
+export type ListAgentSignatureChecksErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListAgentSignatureChecksError = ListAgentSignatureChecksErrors[keyof ListAgentSignatureChecksErrors];
+
+export type ListAgentSignatureChecksResponses = {
+    /**
+     * OK
+     */
+    200: SignatureChecksBody;
+};
+
+export type ListAgentSignatureChecksResponse = ListAgentSignatureChecksResponses[keyof ListAgentSignatureChecksResponses];
 
 export type ListTagsAgentData = {
     body?: never;
@@ -2766,6 +2867,98 @@ export type ListTagsSkillResponses = {
 };
 
 export type ListTagsSkillResponse = ListTagsSkillResponses[keyof ListTagsSkillResponses];
+
+export type ListTrustedKeysData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Organization (default 'default')
+         */
+        namespace?: string;
+    };
+    url: '/v0/trusted-keys';
+};
+
+export type ListTrustedKeysErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListTrustedKeysError = ListTrustedKeysErrors[keyof ListTrustedKeysErrors];
+
+export type ListTrustedKeysResponses = {
+    /**
+     * OK
+     */
+    200: TrustedKeysBody;
+};
+
+export type ListTrustedKeysResponse = ListTrustedKeysResponses[keyof ListTrustedKeysResponses];
+
+export type AddTrustedKeyData = {
+    body: AddInputBody;
+    path?: never;
+    query?: {
+        /**
+         * Organization the key is trusted in (default 'default')
+         */
+        namespace?: string;
+    };
+    url: '/v0/trusted-keys';
+};
+
+export type AddTrustedKeyErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type AddTrustedKeyError = AddTrustedKeyErrors[keyof AddTrustedKeyErrors];
+
+export type AddTrustedKeyResponses = {
+    /**
+     * Created
+     */
+    201: TrustedKey;
+};
+
+export type AddTrustedKeyResponse = AddTrustedKeyResponses[keyof AddTrustedKeyResponses];
+
+export type RevokeTrustedKeyData = {
+    body: RevokeInputBody;
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Organization the key is trusted in (default 'default')
+         */
+        namespace?: string;
+    };
+    url: '/v0/trusted-keys/{id}/revoke';
+};
+
+export type RevokeTrustedKeyErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type RevokeTrustedKeyError = RevokeTrustedKeyErrors[keyof RevokeTrustedKeyErrors];
+
+export type RevokeTrustedKeyResponses = {
+    /**
+     * OK
+     */
+    200: TrustedKey;
+};
+
+export type RevokeTrustedKeyResponse = RevokeTrustedKeyResponses[keyof RevokeTrustedKeyResponses];
 
 export type GetVersionV0Data = {
     body?: never;

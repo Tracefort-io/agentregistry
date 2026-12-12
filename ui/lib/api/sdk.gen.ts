@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { ApplyBatchData, ApplyBatchErrors, ApplyBatchResponses, ApplyDeploymentData, ApplyDeploymentErrors, ApplyDeploymentResponses, ApplyRuntimeData, ApplyRuntimeErrors, ApplyRuntimeResponses, ApplySecretData, ApplySecretErrors, ApplySecretResponses, DeleteAgentData, DeleteAgentErrors, DeleteAgentResponses, DeleteBatchData, DeleteBatchErrors, DeleteBatchResponses, DeleteDeploymentData, DeleteDeploymentErrors, DeleteDeploymentResponses, DeleteMcpserverData, DeleteMcpserverErrors, DeleteMcpserverResponses, DeleteModelData, DeleteModelErrors, DeleteModelResponses, DeletePluginData, DeletePluginErrors, DeletePluginResponses, DeletePromptData, DeletePromptErrors, DeletePromptResponses, DeleteRuntimeData, DeleteRuntimeErrors, DeleteRuntimeResponses, DeleteSecretData, DeleteSecretErrors, DeleteSecretResponses, DeleteSkillData, DeleteSkillErrors, DeleteSkillResponses, GetAgentData, GetAgentErrors, GetAgentResponses, GetHealthV0Data, GetHealthV0Errors, GetHealthV0Responses, GetLatestAgentData, GetLatestAgentErrors, GetLatestAgentResponses, GetLatestDeploymentData, GetLatestDeploymentErrors, GetLatestDeploymentResponses, GetLatestMcpserverData, GetLatestMcpserverErrors, GetLatestMcpserverResponses, GetLatestModelData, GetLatestModelErrors, GetLatestModelResponses, GetLatestPluginData, GetLatestPluginErrors, GetLatestPluginResponses, GetLatestPromptData, GetLatestPromptErrors, GetLatestPromptResponses, GetLatestRuntimeData, GetLatestRuntimeErrors, GetLatestRuntimeResponses, GetLatestSecretData, GetLatestSecretErrors, GetLatestSecretResponses, GetLatestSkillData, GetLatestSkillErrors, GetLatestSkillResponses, GetMcpserverData, GetMcpserverErrors, GetMcpserverResponses, GetMeData, GetMeErrors, GetMeResponses, GetModelData, GetModelErrors, GetModelResponses, GetPluginData, GetPluginErrors, GetPluginResponses, GetPromptData, GetPromptErrors, GetPromptResponses, GetSkillData, GetSkillErrors, GetSkillResponses, GetVersionV0Data, GetVersionV0Errors, GetVersionV0Responses, ListAgentsData, ListAgentsErrors, ListAgentsResponses, ListDeploymentsData, ListDeploymentsErrors, ListDeploymentsResponses, ListMcpserversData, ListMcpserversErrors, ListMcpserversResponses, ListModelsData, ListModelsErrors, ListModelsResponses, ListPluginsData, ListPluginsErrors, ListPluginsResponses, ListPromptsData, ListPromptsErrors, ListPromptsResponses, ListRuntimesData, ListRuntimesErrors, ListRuntimesResponses, ListSecretsData, ListSecretsErrors, ListSecretsResponses, ListSkillsData, ListSkillsErrors, ListSkillsResponses, ListTagsAgentData, ListTagsAgentErrors, ListTagsAgentResponses, ListTagsMcpserverData, ListTagsMcpserverErrors, ListTagsMcpserverResponses, ListTagsModelData, ListTagsModelErrors, ListTagsModelResponses, ListTagsPluginData, ListTagsPluginErrors, ListTagsPluginResponses, ListTagsPromptData, ListTagsPromptErrors, ListTagsPromptResponses, ListTagsSkillData, ListTagsSkillErrors, ListTagsSkillResponses, McpRegistryGetServerVersionData, McpRegistryGetServerVersionErrors, McpRegistryGetServerVersionResponses, McpRegistryListServersData, McpRegistryListServersErrors, McpRegistryListServersResponses, McpRegistryListServerVersionsData, McpRegistryListServerVersionsErrors, McpRegistryListServerVersionsResponses, PingV0Data, PingV0Errors, PingV0Responses, PluginMarketplaceGetData, PluginMarketplaceGetErrors, PluginMarketplaceGetResponses } from './types.gen';
+import type { AddTrustedKeyData, AddTrustedKeyErrors, AddTrustedKeyResponses, ApplyBatchData, ApplyBatchErrors, ApplyBatchResponses, ApplyDeploymentData, ApplyDeploymentErrors, ApplyDeploymentResponses, ApplyRuntimeData, ApplyRuntimeErrors, ApplyRuntimeResponses, ApplySecretData, ApplySecretErrors, ApplySecretResponses, DeleteAgentData, DeleteAgentErrors, DeleteAgentResponses, DeleteBatchData, DeleteBatchErrors, DeleteBatchResponses, DeleteDeploymentData, DeleteDeploymentErrors, DeleteDeploymentResponses, DeleteMcpserverData, DeleteMcpserverErrors, DeleteMcpserverResponses, DeleteModelData, DeleteModelErrors, DeleteModelResponses, DeletePluginData, DeletePluginErrors, DeletePluginResponses, DeletePromptData, DeletePromptErrors, DeletePromptResponses, DeleteRuntimeData, DeleteRuntimeErrors, DeleteRuntimeResponses, DeleteSecretData, DeleteSecretErrors, DeleteSecretResponses, DeleteSkillData, DeleteSkillErrors, DeleteSkillResponses, GetAgentData, GetAgentErrors, GetAgentResponses, GetHealthV0Data, GetHealthV0Errors, GetHealthV0Responses, GetLatestAgentData, GetLatestAgentErrors, GetLatestAgentResponses, GetLatestDeploymentData, GetLatestDeploymentErrors, GetLatestDeploymentResponses, GetLatestMcpserverData, GetLatestMcpserverErrors, GetLatestMcpserverResponses, GetLatestModelData, GetLatestModelErrors, GetLatestModelResponses, GetLatestPluginData, GetLatestPluginErrors, GetLatestPluginResponses, GetLatestPromptData, GetLatestPromptErrors, GetLatestPromptResponses, GetLatestRuntimeData, GetLatestRuntimeErrors, GetLatestRuntimeResponses, GetLatestSecretData, GetLatestSecretErrors, GetLatestSecretResponses, GetLatestSkillData, GetLatestSkillErrors, GetLatestSkillResponses, GetMcpserverData, GetMcpserverErrors, GetMcpserverResponses, GetMeData, GetMeErrors, GetMeResponses, GetModelData, GetModelErrors, GetModelResponses, GetPluginData, GetPluginErrors, GetPluginResponses, GetPromptData, GetPromptErrors, GetPromptResponses, GetSkillData, GetSkillErrors, GetSkillResponses, GetVersionV0Data, GetVersionV0Errors, GetVersionV0Responses, ListAgentsData, ListAgentsErrors, ListAgentSignatureChecksData, ListAgentSignatureChecksErrors, ListAgentSignatureChecksResponses, ListAgentsResponses, ListDeploymentsData, ListDeploymentsErrors, ListDeploymentsResponses, ListMcpserversData, ListMcpserversErrors, ListMcpserversResponses, ListModelsData, ListModelsErrors, ListModelsResponses, ListPluginsData, ListPluginsErrors, ListPluginsResponses, ListPromptsData, ListPromptsErrors, ListPromptsResponses, ListRuntimesData, ListRuntimesErrors, ListRuntimesResponses, ListSecretsData, ListSecretsErrors, ListSecretsResponses, ListSkillsData, ListSkillsErrors, ListSkillsResponses, ListTagsAgentData, ListTagsAgentErrors, ListTagsAgentResponses, ListTagsMcpserverData, ListTagsMcpserverErrors, ListTagsMcpserverResponses, ListTagsModelData, ListTagsModelErrors, ListTagsModelResponses, ListTagsPluginData, ListTagsPluginErrors, ListTagsPluginResponses, ListTagsPromptData, ListTagsPromptErrors, ListTagsPromptResponses, ListTagsSkillData, ListTagsSkillErrors, ListTagsSkillResponses, ListTrustedKeysData, ListTrustedKeysErrors, ListTrustedKeysResponses, McpRegistryGetServerVersionData, McpRegistryGetServerVersionErrors, McpRegistryGetServerVersionResponses, McpRegistryListServersData, McpRegistryListServersErrors, McpRegistryListServersResponses, McpRegistryListServerVersionsData, McpRegistryListServerVersionsErrors, McpRegistryListServerVersionsResponses, PingV0Data, PingV0Errors, PingV0Responses, PluginMarketplaceGetData, PluginMarketplaceGetErrors, PluginMarketplaceGetResponses, RevokeTrustedKeyData, RevokeTrustedKeyErrors, RevokeTrustedKeyResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean> = Options2<TData, ThrowOnError> & {
     /**
@@ -61,6 +61,13 @@ export const deleteAgent = <ThrowOnError extends boolean = false>(options: Optio
  * Get a Agent by name and tag
  */
 export const getAgent = <ThrowOnError extends boolean = false>(options: Options<GetAgentData, ThrowOnError>) => (options.client ?? client).get<GetAgentResponses, GetAgentErrors, ThrowOnError>({ url: '/v0/agents/{name}/{tag}', ...options });
+
+/**
+ * List the checks of an Agent version's card signatures
+ *
+ * Every check, newest first; a card without signatures has none. Readable by whoever may read the Agent version.
+ */
+export const listAgentSignatureChecks = <ThrowOnError extends boolean = false>(options: Options<ListAgentSignatureChecksData, ThrowOnError>) => (options.client ?? client).get<ListAgentSignatureChecksResponses, ListAgentSignatureChecksErrors, ThrowOnError>({ url: '/v0/agents/{name}/{tag}/signature-checks', ...options });
 
 /**
  * List all tags of a Agent
@@ -321,6 +328,39 @@ export const getSkill = <ThrowOnError extends boolean = false>(options: Options<
  * List all tags of a Skill
  */
 export const listTagsSkill = <ThrowOnError extends boolean = false>(options: Options<ListTagsSkillData, ThrowOnError>) => (options.client ?? client).get<ListTagsSkillResponses, ListTagsSkillErrors, ThrowOnError>({ url: '/v0/skills/{name}/tags', ...options });
+
+/**
+ * List an organization's trusted keys, revoked ones included
+ */
+export const listTrustedKeys = <ThrowOnError extends boolean = false>(options?: Options<ListTrustedKeysData, ThrowOnError>) => (options?.client ?? client).get<ListTrustedKeysResponses, ListTrustedKeysErrors, ThrowOnError>({ url: '/v0/trusted-keys', ...options });
+
+/**
+ * Trust a key to sign Agent Cards
+ *
+ * Signatures with the key's kid whose last check found no usable key are checked again.
+ */
+export const addTrustedKey = <ThrowOnError extends boolean = false>(options: Options<AddTrustedKeyData, ThrowOnError>) => (options.client ?? client).post<AddTrustedKeyResponses, AddTrustedKeyErrors, ThrowOnError>({
+    url: '/v0/trusted-keys',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Revoke a trusted key
+ *
+ * A revocation is never undone. Signatures the key verified last are checked again.
+ */
+export const revokeTrustedKey = <ThrowOnError extends boolean = false>(options: Options<RevokeTrustedKeyData, ThrowOnError>) => (options.client ?? client).post<RevokeTrustedKeyResponses, RevokeTrustedKeyErrors, ThrowOnError>({
+    url: '/v0/trusted-keys/{id}/revoke',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
 
 /**
  * Get version information

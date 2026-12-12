@@ -153,8 +153,9 @@ A registry fact about one signature, recorded when the registry verifies it (§8
 |---|---|---|
 | signature | R | The Card Signature checked |
 | result | R | `valid`, `invalid`, or `unverifiable` (no trusted key) |
-| key id | R | `kid` from the protected header |
+| key id | R\* | `kid` from the protected header. \*Absent only when the protected header can't be read; the result is then `invalid` |
 | trusted key | O | The key in the organization's trusted key store that verified it |
+| cause | R | Why the check ran: the version was published, a key with its key id was added, or the key that verified it was revoked |
 | checked at | R | |
 
 A card without signatures has no checks; the UI shows it as unsigned. Checks are appended, never changed: a later check (for example after a key is revoked) adds a record.
@@ -170,6 +171,8 @@ A card without signatures has no checks; the UI shows it as unsigned. Checks are
 | valid from, valid until | R, O | |
 | revoked at | O | Set once; revocation is appended, never undone |
 | added by | R | |
+
+**API.** `POST /v0/trusted-keys` adds a key (the public JWK; a private or symmetric key is refused), `POST /v0/trusted-keys/{id}/revoke` revokes one, `GET /v0/trusted-keys` lists them, revoked ones included, and `GET /v0/agents/{name}/{tag}/signature-checks` lists a version's checks, newest first. `?namespace=` names the organization. The PDP decides each (see [authz-matrix.md](auth/authz-matrix.md)).
 
 ## 4. Status Change
 

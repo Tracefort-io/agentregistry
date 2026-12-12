@@ -103,6 +103,10 @@ The web UI's Content-Security-Policy allows `'unsafe-inline'` scripts, because N
 
 Only Keycloak has been tested; Entra ID hasn't. [test/authe2e](test/authe2e/README.md) shows how to run the per-role test with Entra tokens.
 
+### 21. The OpenAPI spec leaves out the audit, approvals and policies endpoints (platform)
+
+`openapi.yaml` and the UI client generated from it (`ui/lib/api`) don't document `/v0/audit`, `/v0/approvals`, `/v0/approval-reviews` or `/v0/policies`. The generator (`hack/tools/gen-openapi/main.go`) registers routes with only `Stores` in `RouteOptions`, and `RegisterRoutes` (`internal/registry/api/router/v0.go`) mounts those endpoints only when their services (`AuditLister`, `ApprovalsAPI`, `PoliciesAPI`) are set. Not investigated yet: what the generator needs to pass to include them, and whether the routes registered outside `RegisterRoutes` (`/policies/webhook`, `/approvals/callback`) belong in the spec. Found 2026-12-12 while adding the trusted-key endpoints, which the generator now includes.
+
 ## Code health
 
 ### 10. Lint and type errors in older code
@@ -199,6 +203,7 @@ Left for later cleanup; registry records are immutable, so removing one means ma
 - **Approval requests:** `arq_01a23fc4…` (2026-12-04, a writer's changed `card-probe@1.0.0`, approved, ended `failed`) and `arq_01a2556b…` (2026-12-08, `vid-probe@1.2.0`, approved and applied). Nothing to clean up; they stay in the approvals history.
 - **Test rule:** `authzen/platform_e2e_mcp_credentials.rego` in the policy repository (now v13, PR #13), which lets `echo-probe` 1.0.1 and `mcp-probe` 0.1.2 call the test MCP servers. Remove it through the Policies page.
 - **Earlier test objects:** Agent `echo-probe` and its Deployment, the test MCP servers `echo-mcp` 1.0.1 and `echo-mcp-oauth` 1.0.0 with their registry Secrets `echo-static-credential` and `echo-oauth-client`, the `mcp-echo` server (image `tracefort.local/mcp-echo:log-requests`), and Keycloak client `mcp-echo-e2e` (from notes, not checked).
+- **Card signature test (2026-12-12):** Agent `default/sig-probe` 1.0.0, whose card is signed with kid `sig-probe-1`, and its three signature checks; trusted key `570355d1-9cb4-4a31-9a43-c9ecacb94a3f` (kid `sig-probe-1`, organization `default`) and its revocation. Trusted keys, revocations and checks are append-only and stay; the Agent version can be marked deleted. The signing key existed only in memory and is gone.
 - **`helloagent-agent`:** the test Deployment in `org-default` crash-loops (1758 restarts): `ValueError: KAGENT_URL environment variable is not set` (its log, 2026-12-04).
 
 ### 20. Registry startup: OpenBao check refused; policies rewritten every minute (platform)

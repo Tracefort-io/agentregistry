@@ -20,6 +20,7 @@ import (
 	v0me "github.com/agentregistry-dev/agentregistry/internal/registry/api/handlers/v0/me"
 	v0ping "github.com/agentregistry-dev/agentregistry/internal/registry/api/handlers/v0/ping"
 	v0policies "github.com/agentregistry-dev/agentregistry/internal/registry/api/handlers/v0/policies"
+	v0trustedkeys "github.com/agentregistry-dev/agentregistry/internal/registry/api/handlers/v0/trustedkeys"
 	v0version "github.com/agentregistry-dev/agentregistry/internal/registry/api/handlers/v0/version"
 	"github.com/agentregistry-dev/agentregistry/internal/registry/config"
 	internaldb "github.com/agentregistry-dev/agentregistry/internal/registry/database"
@@ -110,6 +111,9 @@ type RouteOptions struct {
 	// AuditLister serves GET /v0/audit to callers the Authorizer allows.
 	// Nil leaves the endpoint out.
 	AuditLister audit.Lister
+	// CardTrust serves /v0/trusted-keys and the signature checks of Agent
+	// versions, asking the Authorizer. Nil leaves the endpoints out.
+	CardTrust v0trustedkeys.Store
 	// Authorizer asks the PDP outside the per-kind hooks: the audit log.
 	Authorizer *auth.Authorizer
 
@@ -193,6 +197,17 @@ func RegisterRoutes(
 	)
 	if opts.ApprovalsAPI != nil {
 		v0approvals.Register(api, pathPrefix, v0approvals.Config{Service: opts.ApprovalsAPI})
+	}
+	if agents := opts.Stores[v1alpha1.KindAgent]; opts.CardTrust != nil && agents != nil {
+		trustCfg := v0trustedkeys.Config{
+			Store:          opts.CardTrust,
+			Agents:         agents,
+			AuthorizeAgent: opts.PerKindHooks.AuthorizerFor(v1alpha1.KindAgent),
+		}
+		if opts.Authorizer != nil {
+			trustCfg.Authorizer = opts.Authorizer
+		}
+		v0trustedkeys.Register(api, pathPrefix, trustCfg)
 	}
 	if opts.PoliciesAPI != nil {
 		v0policies.Register(api, pathPrefix, v0policies.Config{Service: opts.PoliciesAPI})

@@ -1,5 +1,33 @@
 components:
   schemas:
+    AddInputBody:
+      additionalProperties: false
+      properties:
+        jku:
+          description: Where the provider publishes the key; a signature naming a
+            jku is verified only with a key that has it
+          maxLength: 2000
+          type: string
+        jwk:
+          additionalProperties: {}
+          description: The public key as a JSON Web Key (RFC 7517)
+          type: object
+        kid:
+          description: Key ID signatures name in their protected header
+          maxLength: 500
+          minLength: 1
+          type: string
+        validFrom:
+          description: 'Default: now'
+          format: date-time
+          type: string
+        validUntil:
+          format: date-time
+          type: string
+      required:
+      - kid
+      - jwk
+      type: object
     Agent:
       additionalProperties: false
       properties:
@@ -1550,6 +1578,27 @@ components:
         io.modelcontextprotocol.registry/official:
           $ref: '#/components/schemas/OfficialMeta'
       type: object
+    Revocation:
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+        revokedAt:
+          format: date-time
+          type: string
+        revokedBy:
+          type: string
+      required:
+      - revokedAt
+      - revokedBy
+      type: object
+    RevokeInputBody:
+      additionalProperties: false
+      properties:
+        reason:
+          maxLength: 1000
+          type: string
+      type: object
     Runtime:
       additionalProperties: false
       properties:
@@ -1787,6 +1836,52 @@ components:
       required:
       - type
       type: object
+    SignatureCheck:
+      additionalProperties: false
+      properties:
+        cause:
+          enum:
+          - publish
+          - key-added
+          - key-revoked
+          type: string
+        checkedAt:
+          format: date-time
+          type: string
+        kid:
+          type: string
+        ordinal:
+          description: Position of the signature in the card's signatures
+          format: int64
+          type: integer
+        reason:
+          type: string
+        result:
+          enum:
+          - valid
+          - invalid
+          - unverifiable
+          type: string
+        trustedKeyId:
+          type: string
+      required:
+      - ordinal
+      - result
+      - cause
+      - checkedAt
+      type: object
+    SignatureChecksBody:
+      additionalProperties: false
+      properties:
+        checks:
+          items:
+            $ref: '#/components/schemas/SignatureCheck'
+          type:
+          - array
+          - "null"
+      required:
+      - checks
+      type: object
     Skill:
       additionalProperties: false
       properties:
@@ -1851,6 +1946,54 @@ components:
           type:
           - array
           - "null"
+      type: object
+    TrustedKey:
+      additionalProperties: false
+      properties:
+        addedAt:
+          format: date-time
+          type: string
+        addedBy:
+          type: string
+        id:
+          type: string
+        jku:
+          type: string
+        jwk:
+          additionalProperties: {}
+          type: object
+        kid:
+          type: string
+        namespace:
+          type: string
+        revocation:
+          $ref: '#/components/schemas/Revocation'
+        validFrom:
+          format: date-time
+          type: string
+        validUntil:
+          format: date-time
+          type: string
+      required:
+      - id
+      - namespace
+      - kid
+      - jwk
+      - validFrom
+      - addedAt
+      - addedBy
+      type: object
+    TrustedKeysBody:
+      additionalProperties: false
+      properties:
+        keys:
+          items:
+            $ref: '#/components/schemas/TrustedKey'
+          type:
+          - array
+          - "null"
+      required:
+      - keys
       type: object
     VersionBody:
       additionalProperties: false
@@ -2219,6 +2362,45 @@ paths:
                 $ref: '#/components/schemas/ErrorModel'
           description: Error
       summary: Get a Agent by name and tag
+  /v0/agents/{name}/{tag}/signature-checks:
+    get:
+      description: Every check, newest first; a card without signatures has none.
+        Readable by whoever may read the Agent version.
+      operationId: list-agent-signature-checks
+      parameters:
+      - description: Namespace (default 'default')
+        explode: false
+        in: query
+        name: namespace
+        schema:
+          description: Namespace (default 'default')
+          type: string
+      - in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: tag
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignatureChecksBody'
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ErrorModel'
+          description: Error
+      summary: List the checks of an Agent version's card signatures
+      tags:
+      - trusted-keys
   /v0/agents/{name}/tags:
     get:
       operationId: list-tags-agent
@@ -3940,6 +4122,108 @@ paths:
                 $ref: '#/components/schemas/ErrorModel'
           description: Error
       summary: List all tags of a Skill
+  /v0/trusted-keys:
+    get:
+      operationId: list-trusted-keys
+      parameters:
+      - description: Organization (default 'default')
+        explode: false
+        in: query
+        name: namespace
+        schema:
+          description: Organization (default 'default')
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrustedKeysBody'
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ErrorModel'
+          description: Error
+      summary: List an organization's trusted keys, revoked ones included
+      tags:
+      - trusted-keys
+    post:
+      description: Signatures with the key's kid whose last check found no usable
+        key are checked again.
+      operationId: add-trusted-key
+      parameters:
+      - description: Organization the key is trusted in (default 'default')
+        explode: false
+        in: query
+        name: namespace
+        schema:
+          description: Organization the key is trusted in (default 'default')
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddInputBody'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrustedKey'
+          description: Created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ErrorModel'
+          description: Error
+      summary: Trust a key to sign Agent Cards
+      tags:
+      - trusted-keys
+  /v0/trusted-keys/{id}/revoke:
+    post:
+      description: A revocation is never undone. Signatures the key verified last
+        are checked again.
+      operationId: revoke-trusted-key
+      parameters:
+      - description: Organization the key is trusted in (default 'default')
+        explode: false
+        in: query
+        name: namespace
+        schema:
+          description: Organization the key is trusted in (default 'default')
+          type: string
+      - in: path
+        name: id
+        required: true
+        schema:
+          maxLength: 100
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevokeInputBody'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrustedKey'
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ErrorModel'
+          description: Error
+      summary: Revoke a trusted key
+      tags:
+      - trusted-keys
   /v0/version:
     get:
       description: Returns the version, git commit, and build time of the registry

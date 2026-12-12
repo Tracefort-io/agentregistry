@@ -273,6 +273,7 @@ func App(ctx context.Context, opts ...types.AppOptions) error {
 	routeOpts := buildRouteOptions(options, stores, deploymentAdapters, perKindHooks)
 	routeOpts.AuditLister = auditWiring.lister
 	routeOpts.Authorizer = &authz
+	routeOpts.CardTrust = v1alpha1store.NewCardTrust(pool, pkgdb.OSSSchemaRegistry().MustGet(pkgdb.OSSSourceName))
 	approvalsSvc, approvalsCallback, err := buildApprovals(ctx, cfg, pool, authWiring.pdp, auditWiring.recorder, &authz)
 	if err != nil {
 		return fmt.Errorf("configure approvals: %w", err)

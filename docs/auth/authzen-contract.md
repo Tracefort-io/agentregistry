@@ -45,6 +45,7 @@ Built only from verified token claims.
 | Registry-wide admin check | `admin` |
 | List the audit log | `list` (on `audit_log`) |
 | List, see or withdraw held changes | `list`, `read`, `cancel` (on `approval_request`) |
+| Trust, revoke or list card-signing keys | `create`, `revoke`, `list` (on `trusted_key`) |
 | Any other operation | its own name |
 
 The registry refuses no operation itself: one without a policy rule is denied by the PDP's default.
@@ -65,6 +66,7 @@ The registry refuses no operation itself: one without a policy rule is denied by
 - The admin check uses `{"type": "registry", "id": "agentregistry"}`.
 - The audit log is `{"type": "audit_log", "id": "agentregistry", "properties": {"name": "agentregistry", "filters": {...}}}`. `filters` holds the query filters the caller set (`actor`, `action`, `outcome`, `kind`, `namespace`, `name`), so a policy can allow a scoped view.
 - A held change is `{"type": "approval_request", "id": "<request id>", "properties": {"name": "<request id>", "requester_sub": "...", "requester_iss": "...", "verb": "apply|delete", "status": "...", "target": {"kind": "...", "namespace": "...", "name": "...", "tag": "..."}}}`. Their collection is `{"type": "approval_request", "id": "*"}`.
+- A trusted key for Agent Card signatures is `{"type": "trusted_key", "id": "<namespace>/<kid>", "properties": {"namespace": "...", "name": "<kid>", "kid": "...", "jku": "..."}}` when it is added, and `{"type": "trusted_key", "id": "<namespace>/<key id>", "properties": {"namespace": "...", "name": "<key id>", "kid": "..."}}` when it is revoked; the namespace is the organization. Their collection is `{"type": "trusted_key", "id": "<namespace>/*"}`. Reading an Agent version's signature checks asks the same question as reading the version.
 - Rego policies in the policy repository use `{"type": "policy", "id": "<policy>", "properties": {"name": "<policy>"}}`, with `read` (view, and the editor's tools) and `apply` (publish a pull request). See [policies](../policies.md).
 
 ## Context

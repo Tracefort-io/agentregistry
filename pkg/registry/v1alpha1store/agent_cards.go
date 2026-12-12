@@ -23,10 +23,14 @@ import (
 
 // AgentCardWriter stores an Agent version's A2A Agent Card and its parts
 // (migration 022) in the transaction that inserts the version: the card as
-// published, and the parts parsed from it. The agents store uses it through
+// published, and the parts parsed from it. It also checks the card's
+// signatures (migration 023). The agents store uses it through
 // WithVersionParts.
 type AgentCardWriter struct {
 	cards, interfaces, skills, extensions, schemes, flows, requirements, entries, signatures string
+	// trust checks the card's signatures when the version is published
+	// (migration 023).
+	trust cardTrustTables
 }
 
 // NewAgentCardWriter returns the writer for the Agent Card tables of schema.
@@ -41,6 +45,7 @@ func NewAgentCardWriter(schema pkgdb.Schema) *AgentCardWriter {
 		requirements: schema.Qualify("agent_card_security_requirements"),
 		entries:      schema.Qualify("agent_card_security_requirement_entries"),
 		signatures:   schema.Qualify("agent_card_signatures"),
+		trust:        newCardTrustTables(schema),
 	}
 }
 
@@ -143,7 +148,13 @@ func (w *AgentCardWriter) WriteVersionParts(ctx context.Context, tx pgx.Tx, uid 
 			return fmt.Errorf("insert agent card signature %d: %w", i, err)
 		}
 	}
-	return nil
+	if len(c.GetSignatures()) == 0 {
+		return nil
+	}
+	// The signatures are checked as the version is published, with the
+	// organization's trusted keys; the result is recorded, and a card whose
+	// signatures don't verify is published all the same.
+	return w.trust.checkCard(ctx, tx, agent.Metadata.NamespaceOrDefault(), uid, document, CheckCausePublish, nil)
 }
 
 func (w *AgentCardWriter) insertScheme(ctx context.Context, tx pgx.Tx, uid, name string, scheme *a2av1.SecurityScheme) error {
